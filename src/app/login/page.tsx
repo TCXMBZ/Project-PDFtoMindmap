@@ -34,27 +34,14 @@ export default function LoginPage() {
 
       tl.fromTo(
         '.auth-panel',
-        { y: 20, opacity: 0, scale: 0.985 },
+        { y: 12, scale: 0.99 },
         {
           y: 0,
-          opacity: 1,
           scale: 1,
-          duration: 0.65,
-          stagger: 0.1,
-          clearProps: 'transform,opacity',
-        }
-      ).fromTo(
-        '.auth-stagger',
-        { y: 12, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
           duration: 0.45,
-          stagger: 0.06,
-          ease: 'power2.out',
-          clearProps: 'transform,opacity',
-        },
-        '-=0.4'
+          stagger: 0.08,
+          clearProps: 'transform',
+        }
       );
     },
     { scope: containerRef }
@@ -108,7 +95,7 @@ export default function LoginPage() {
       {/* Main Auth Container */}
       <div className="relative z-10 w-full max-w-[1040px] grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left: Brand & Feature Showcase */}
-        <div className="auth-panel lg:col-span-6 gw-glass rounded-3xl p-7 sm:p-9 flex flex-col justify-between">
+        <div className="auth-panel order-2 lg:order-1 lg:col-span-6 gw-glass rounded-3xl p-6 sm:p-9 flex flex-col justify-between">
           <div>
             {/* Logo */}
             <div className="auth-stagger flex items-center gap-3">
@@ -178,7 +165,7 @@ export default function LoginPage() {
         </div>
 
         {/* Right: 3D Flip Auth Card (Uiverse.io soft-shrimp-94) */}
-        <div className="auth-panel lg:col-span-6 flex items-stretch">
+        <div className="auth-panel order-1 lg:order-2 lg:col-span-6 flex items-stretch">
           <FlipAuthCard />
         </div>
       </div>

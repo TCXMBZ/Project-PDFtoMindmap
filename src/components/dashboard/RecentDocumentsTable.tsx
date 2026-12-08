@@ -8,7 +8,7 @@ import {
   FileCode,
   File,
   Trash2,
-  ExternalLink,
+  ArrowRight,
   Clock,
   Sparkles,
 } from 'lucide-react';
@@ -59,21 +59,21 @@ export default function RecentDocumentsTable({
     switch (status) {
       case 'ready':
         return (
-          <span className="gw-positive inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--gw-positive)]" />
+          <span className="gw-positive inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--gw-positive)] shrink-0" />
             พร้อมใช้งาน
           </span>
         );
       case 'processing':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-500">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-500 whitespace-nowrap shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping shrink-0" />
             กำลังประมวลผล
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-500">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-500 whitespace-nowrap shrink-0">
             เกิดข้อผิดพลาด
           </span>
         );
@@ -88,7 +88,7 @@ export default function RecentDocumentsTable({
   };
 
   return (
-    <div className="gw-panel rounded-2xl overflow-hidden flex flex-col">
+    <div className="gw-panel rounded-2xl overflow-hidden flex flex-col h-full">
       {/* Header */}
       <div className="p-5 border-b border-[var(--gw-border)] flex items-center justify-between gap-3">
         <div>
@@ -104,13 +104,13 @@ export default function RecentDocumentsTable({
           className="cursor-pointer text-xs font-semibold text-[var(--gw-accent)] hover:text-[var(--gw-accent-hover)] flex items-center gap-1 shrink-0 transition-colors"
         >
           ดูทั้งหมด ({docList.length})
-          <ExternalLink className="w-3.5 h-3.5" />
+          <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
 
       {/* Clean Glass List Rows (Desktop) */}
-      <div className="hidden md:divide-y md:divide-[var(--gw-border)] md:block">
-        {docList.slice(0, 5).map((doc) => (
+      <div className="hidden md:divide-y md:divide-[var(--gw-border)] md:flex md:flex-col md:flex-1">
+        {docList.slice(0, 6).map((doc) => (
           <div
             key={doc.id}
             className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-[rgba(var(--gw-surface-rgb),0.45)] transition-colors group"

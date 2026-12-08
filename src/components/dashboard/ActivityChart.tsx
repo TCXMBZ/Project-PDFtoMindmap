@@ -124,7 +124,9 @@ export default function ActivityChart() {
             <XAxis
               dataKey="day"
               stroke="var(--gw-text-subtle)"
-              fontSize={11}
+              fontSize={10}
+              interval={0}
+              padding={{ left: 6, right: 6 }}
               tickLine={false}
               axisLine={false}
             />

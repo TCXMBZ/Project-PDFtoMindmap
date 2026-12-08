@@ -143,10 +143,10 @@ export default function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="fixed top-3 bottom-3 left-3 w-72 gw-panel rounded-2xl p-4 flex flex-col z-50">
+          <aside className="fixed top-3 bottom-3 left-3 w-72 gw-popover bg-[rgba(var(--gw-surface-rgb),0.96)] backdrop-blur-2xl rounded-2xl p-4 flex flex-col z-50">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--gw-border)]">
               <span className="text-sm font-semibold text-[var(--gw-text)]">
                 Workspace Menu

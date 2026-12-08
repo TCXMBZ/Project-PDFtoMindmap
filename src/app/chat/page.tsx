@@ -17,6 +17,20 @@ import { initialChatMessages, mockAiResponses } from '@/data/mockChat';
 import { mockDocuments } from '@/data/mockDocuments';
 import { ChatMessage } from '@/types';
 
+function renderFormattedText(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>(initialChatMessages);
   const [inputText, setInputText] = useState('');
@@ -157,29 +171,29 @@ export default function ChatPage() {
         <div className="flex-1 flex flex-col gw-panel gw-reveal rounded-2xl overflow-hidden min-w-0">
           {/* Chat Header */}
           <div
-            className="h-[64px] border-b gw-divider px-5 sm:px-6 flex items-center justify-between shrink-0"
+            className="min-h-[64px] py-2.5 border-b gw-divider px-3.5 sm:px-6 flex items-center justify-between gap-2 shrink-0"
             style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
           >
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
               <div className="w-9 h-9 rounded-xl gw-badge flex items-center justify-center shrink-0">
                 <Bot className="w-5 h-5" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm text-[var(--gw-text)]">AI Study Assistant</span>
-                  <span className="gw-positive text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <span className="font-bold text-sm text-[var(--gw-text)] truncate">AI Study Assistant</span>
+                  <span className="gw-positive text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--gw-positive)] animate-pulse" />
                     Active
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 text-xs text-[var(--gw-text-muted)] truncate">
+                <div className="flex items-center gap-1.5 text-xs text-[var(--gw-text-muted)] min-w-0">
                   <FileText className="w-3.5 h-3.5 text-[var(--gw-accent)] shrink-0" />
-                  <span className="shrink-0">กำลังอ้างอิง:</span>
+                  <span className="hidden sm:inline shrink-0">กำลังอ้างอิง:</span>
                   <select
                     value={selectedDocId}
                     onChange={(e) => setSelectedDocId(e.target.value)}
                     aria-label="เลือกเอกสารอ้างอิง"
-                    className="max-w-[160px] sm:max-w-xs font-semibold text-[var(--gw-text)] bg-transparent hover:text-[var(--gw-accent)] cursor-pointer focus:outline-none truncate"
+                    className="w-full max-w-[160px] sm:max-w-xs font-semibold text-[var(--gw-text)] bg-transparent hover:text-[var(--gw-accent)] cursor-pointer focus:outline-none truncate"
                   >
                     {mockDocuments.map((doc) => (
                       <option key={doc.id} value={doc.id} className="bg-[var(--gw-bg)] text-[var(--gw-text)]">
@@ -230,7 +244,7 @@ export default function ChatPage() {
                           : 'bg-[var(--gw-accent)] text-white shadow-sm'
                       }`}
                     >
-                      {msg.text}
+                      {renderFormattedText(msg.text)}
                     </div>
 
                     {/* Timestamp & copy */}
@@ -300,23 +314,25 @@ export default function ChatPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Suggested questions chips above input */}
-          <div className="px-4 sm:px-6 pb-2">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              <span className="text-[11px] font-semibold text-[var(--gw-text-muted)] shrink-0">ถามด่วน:</span>
-              {suggestedQuestions.map((q, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => handleSend(q)}
-                  disabled={isTyping}
-                  className="gw-button px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  {q}
-                </button>
-              ))}
+          {/* Suggested questions chips above input (shown after conversation starts to avoid duplicating welcome chips) */}
+          {messages.length > 1 && (
+            <div className="px-4 sm:px-6 pb-2">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                <span className="text-[11px] font-semibold text-[var(--gw-text-muted)] shrink-0">ถามด่วน:</span>
+                {suggestedQuestions.map((q, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => handleSend(q)}
+                    disabled={isTyping}
+                    className="gw-button px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Input Form */}
           <div

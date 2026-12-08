@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import MindMapEditorClient from './MindMapEditorClient';
 
 export function generateStaticParams() {
@@ -14,7 +14,15 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
-export default async function Page({ params }: PageProps) {
+async function MindMapEditorContent({ params }: PageProps) {
   const { id } = await params;
   return <MindMapEditorClient id={id} />;
+}
+
+export default function Page({ params }: PageProps) {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm text-[var(--gw-text-muted)]">กำลังโหลด Mind Map...</div>}>
+      <MindMapEditorContent params={params} />
+    </Suspense>
+  );
 }

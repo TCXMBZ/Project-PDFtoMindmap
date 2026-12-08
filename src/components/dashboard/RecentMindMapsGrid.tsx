@@ -42,13 +42,13 @@ export default function RecentMindMapsGrid({
       </div>
 
       <div
-        className={`grid gap-3.5 ${
+        className={`grid gap-3.5 flex-1 ${
           compact
             ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-1'
             : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
         }`}
       >
-        {mindmaps.map((item) => {
+        {(compact ? mindmaps.slice(0, 3) : mindmaps).map((item) => {
           const progress = getProgressPercent(item.nodeCount);
           return (
             <div

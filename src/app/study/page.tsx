@@ -155,21 +155,23 @@ function StudyContent() {
           </div>
 
           {/* Tab Switcher */}
-          <div className="gw-segment flex items-center p-1.5 rounded-xl self-start sm:self-auto">
+          <div className="gw-segment flex items-center p-1.5 rounded-xl w-full sm:w-auto self-start sm:self-auto">
             <button
               type="button"
               onClick={() => {
                 setActiveTab('quizzes');
                 setActiveQuiz(null);
               }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                 activeTab === 'quizzes'
                   ? 'gw-segment-active'
                   : 'text-[var(--gw-text-muted)] hover:text-[var(--gw-text)]'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
-              แบบทดสอบ (Quizzes)
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>
+                แบบทดสอบ<span className="hidden sm:inline"> (Quizzes)</span>
+              </span>
             </button>
             <button
               type="button"
@@ -178,14 +180,16 @@ function StudyContent() {
                 setActiveDeck(null);
                 setDeckFinished(false);
               }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                 activeTab === 'flashcards'
                   ? 'gw-segment-active'
                   : 'text-[var(--gw-text-muted)] hover:text-[var(--gw-text)]'
               }`}
             >
-              <BookOpen className="w-4 h-4" />
-              บัตรคำจำลอง (Flashcards)
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span>
+                บัตรคำจำลอง<span className="hidden sm:inline"> (Flashcards)</span>
+              </span>
             </button>
           </div>
         </div>
@@ -490,7 +494,7 @@ function StudyContent() {
               </div>
             ) : (
               /* Active Flashcard Viewer */
-              <div className="max-w-xl mx-auto space-y-5">
+              <div className="max-w-xl mx-auto space-y-5 pb-16 sm:pb-6">
                 <div className="flex items-center justify-between">
                   <button
                     type="button"
@@ -512,17 +516,32 @@ function StudyContent() {
 
                 {/* 3D Flip Card */}
                 <div
-                  onClick={() => setIsFlipped(!isFlipped)}
-                  className="gw-panel w-full h-80 rounded-2xl p-8 hover:border-[var(--gw-accent)] cursor-pointer transition duration-300 flex flex-col justify-between text-center select-none group relative overflow-hidden"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setIsFlipped((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setIsFlipped((prev) => !prev);
+                    }
+                  }}
+                  className="gw-panel w-full h-80 rounded-2xl p-6 sm:p-8 hover:border-[var(--gw-accent)] cursor-pointer transition duration-300 flex flex-col justify-between text-center select-none group relative overflow-hidden focus-visible:outline-2 focus-visible:outline-[var(--gw-accent)]"
                 >
-                  <div className="flex items-center justify-between text-xs text-[var(--gw-text-muted)]">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--gw-text-muted)]">
                     <span className="gw-badge px-2.5 py-0.5 rounded-md font-semibold text-[11px]">
                       #{activeDeck.cards[cardIndex].tag}
                     </span>
-                    <span className="flex items-center gap-1 text-[11px] text-[var(--gw-accent)] group-hover:underline">
-                      <RotateCw className="w-3.5 h-3.5" />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsFlipped((prev) => !prev);
+                      }}
+                      className="flex items-center gap-1 text-[11px] text-[var(--gw-accent)] hover:underline cursor-pointer py-1 px-1.5 rounded-md"
+                    >
+                      <RotateCw className="w-3.5 h-3.5 shrink-0" />
                       คลิกเพื่อพลิกดู{isFlipped ? 'ด้านหน้า' : 'คำอธิบาย'}
-                    </span>
+                    </button>
                   </div>
 
                   <div className="my-auto px-4">

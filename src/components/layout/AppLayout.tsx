@@ -152,7 +152,7 @@ export default function AppLayout({ children, noPadding = false }: AppLayoutProp
       {/* Mobile Fixed Bottom Tab Bar (5 primary workspace items, 44px+ touch targets) */}
       <nav
         aria-label="Mobile navigation"
-        className="gw-dock gw-glass lg:hidden fixed bottom-2 inset-x-3 z-20 grid grid-cols-5 gap-1 p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] rounded-2xl"
+        className="gw-dock lg:hidden fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 gap-1 px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] bg-[rgba(var(--gw-surface-rgb),0.96)] backdrop-blur-2xl border-t border-[var(--gw-border-strong)] shadow-[0_-8px_24px_-8px_rgba(0,0,0,0.18)]"
       >
           {WORKSPACE_NAV_ITEMS.slice(0, 5).map((item) => {
             const active = isRouteActive(item.href);

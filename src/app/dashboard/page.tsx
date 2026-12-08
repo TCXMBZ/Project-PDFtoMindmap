@@ -208,11 +208,11 @@ export default function DashboardPage() {
         </div>
 
         {/* Lower Asymmetric Grid (1.3fr 1fr) */}
-        <div className="grid grid-cols-1 xl:grid-cols-[1.3fr_1fr] gap-5 items-start">
-          <div className="gw-reveal">
+        <div className="grid grid-cols-1 xl:grid-cols-[1.3fr_1fr] gap-5 items-stretch">
+          <div className="gw-reveal h-full">
             <RecentDocumentsTable documents={mockDocuments} />
           </div>
-          <div className="gw-reveal">
+          <div className="gw-reveal h-full">
             <RecentMindMapsGrid mindmaps={mockMindMapsList} compact />
           </div>
         </div>

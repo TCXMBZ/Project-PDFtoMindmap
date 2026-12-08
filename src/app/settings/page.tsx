@@ -97,7 +97,7 @@ function SettingsContent() {
 
   return (
     <AppLayout>
-      <div className="max-w-4xl mx-auto space-y-6 pb-12">
+      <div className="max-w-5xl mx-auto space-y-6 pb-12">
         {/* Header */}
         <div className="gw-panel gw-reveal rounded-2xl p-5 sm:p-6 flex items-start justify-between gap-4">
           <div>
@@ -115,7 +115,7 @@ function SettingsContent() {
         </div>
 
         {/* Tab Switcher */}
-        <div className="gw-segment gw-reveal flex items-center gap-1.5 overflow-x-auto p-1.5 rounded-2xl">
+        <div className="gw-segment gw-reveal grid grid-cols-2 lg:grid-cols-4 gap-1.5 p-1.5 rounded-2xl">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -124,14 +124,14 @@ function SettingsContent() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`cursor-pointer flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition shrink-0 ${
+                className={`cursor-pointer flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition whitespace-nowrap ${
                   isActive
                     ? 'gw-segment-active'
                     : 'text-[var(--gw-text-muted)] hover:text-[var(--gw-text)]'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                {tab.label}
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
               </button>
             );
           })}

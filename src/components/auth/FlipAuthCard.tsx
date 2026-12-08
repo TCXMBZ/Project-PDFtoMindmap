@@ -218,9 +218,9 @@ export default function FlipAuthCard() {
               type="button"
               onClick={handleDemoLogin}
               disabled={isLoading}
-              className="gw-button w-full max-w-[320px] h-9 px-3 rounded-lg text-[11px] font-semibold text-[var(--gw-text)] flex items-center justify-center gap-1.5 cursor-pointer"
+              className="gw-button w-full h-11 px-4 rounded-xl text-xs sm:text-sm font-semibold text-[var(--gw-text)] flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+              <Sparkles className="w-4 h-4 text-[var(--gw-accent)]" />
               เข้าสู่ระบบด้วยบัญชีนักศึกษา (Demo)
             </button>
           </div>

@@ -185,12 +185,12 @@ export default function DocumentsPage() {
             </div>
 
             {/* Sort Select */}
-            <div className="relative">
+            <div className="relative flex items-center">
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'date' | 'name' | 'size')}
                 aria-label="เรียงตาม"
-                className="gw-button h-10 px-3 pr-8 rounded-xl text-xs font-medium text-[var(--gw-text)] focus:outline-none cursor-pointer"
+                className="gw-button h-10 py-0 px-3 pr-8 rounded-xl text-xs font-medium leading-normal text-[var(--gw-text)] focus:outline-none cursor-pointer"
               >
                 <option value="date" className="bg-[var(--gw-bg)] text-[var(--gw-text)]">เรียงตามวันที่ล่าสุด</option>
                 <option value="name" className="bg-[var(--gw-bg)] text-[var(--gw-text)]">เรียงตามชื่อ A-Z</option>
@@ -303,7 +303,7 @@ export default function DocumentsPage() {
                       className="flex-1 py-2 rounded-xl gw-badge hover:bg-[var(--gw-accent)] hover:text-white font-semibold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      Open & Analyze
+                      เปิดดู
                     </button>
                     <button
                       type="button"
@@ -320,9 +320,61 @@ export default function DocumentsPage() {
             ))}
           </div>
         ) : (
-          /* List View Table */
+          /* List View */
           <div className="gw-panel gw-reveal rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Compact List View */}
+            <div className="md:hidden divide-y gw-divider">
+              {filteredDocuments.map((doc) => (
+                <div key={doc.id} className="p-4 flex flex-col gap-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {getFileIcon(doc.fileType)}
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[var(--gw-text)] truncate">
+                          {doc.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--gw-text-muted)]">
+                          .{doc.fileType.toUpperCase()} • {doc.fileSize} • {doc.pageCount} หน้า
+                        </p>
+                      </div>
+                    </div>
+                    <span className="gw-positive inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--gw-positive)] shrink-0" />
+                      พร้อมใช้งาน
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t gw-divider text-xs">
+                    <span className="text-[var(--gw-text-muted)] flex items-center gap-1 text-[11px]">
+                      <Clock className="w-3 h-3" />
+                      {doc.uploadDate}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/documents/${doc.id}/analyze`)}
+                        className="gw-button-primary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        เปิดดู
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(doc.id, doc.name)}
+                        className="p-1.5 rounded-lg text-[var(--gw-text-muted)] hover:text-[var(--gw-danger)] hover:bg-rose-500/10 cursor-pointer"
+                        title="ลบเอกสาร"
+                        aria-label={`ลบเอกสาร ${doc.name}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr

@@ -62,7 +62,9 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
 
   // Glass appearance popover state
   const glassPopoverRef = useRef<HTMLDivElement>(null);
@@ -83,6 +85,9 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
       if (searchRef.current && !searchRef.current.contains(target)) {
         setIsSearchOpen(false);
       }
+      if (mobileSearchRef.current && !mobileSearchRef.current.contains(target)) {
+        setIsMobileSearchOpen(false);
+      }
       if (glassPopoverRef.current && !glassPopoverRef.current.contains(target)) {
         setSettingsOpen(false);
       }
@@ -97,6 +102,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setIsSearchOpen(false);
+        setIsMobileSearchOpen(false);
         setSettingsOpen(false);
         setNotificationsOpen(false);
         setIsProfileOpen(false);
@@ -134,13 +140,13 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
   };
 
   return (
-    <header className="gw-topbar gw-glass rounded-2xl px-3.5 sm:px-5 py-2.5 flex items-center justify-between gap-3 relative z-30">
+    <header className="gw-topbar gw-glass rounded-2xl px-2.5 sm:px-5 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 relative z-30">
       {/* Left: Mobile Menu + Brand Logo */}
-      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
         <button
           type="button"
           onClick={onToggleMobileMenu}
-          className="lg:hidden gw-button min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-[var(--gw-text-muted)] hover:text-[var(--gw-text)] cursor-pointer shrink-0"
+          className="lg:hidden gw-button w-9 h-9 rounded-xl flex items-center justify-center text-[var(--gw-text-muted)] hover:text-[var(--gw-text)] cursor-pointer shrink-0"
           aria-label="Open navigation menu"
         >
           <Menu className="w-4 h-4" />
@@ -148,12 +154,12 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
 
         <Link
           href="/dashboard"
-          className="flex items-center gap-2.5 min-w-0 cursor-pointer group"
+          className="flex items-center gap-2 sm:gap-2.5 min-w-0 cursor-pointer group"
         >
           <div className="w-9 h-9 rounded-xl bg-[var(--gw-accent)] text-white flex items-center justify-center shadow-xs shrink-0 transition-transform duration-200 group-hover:scale-105">
             <BrainCircuit className="w-5 h-5" />
           </div>
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="hidden min-[430px]:flex items-center gap-2.5 min-w-0">
             <span className="font-bold text-sm sm:text-base tracking-tight text-[var(--gw-text)] whitespace-nowrap">
               MindMap <span className="text-[var(--gw-accent)]">AI</span>
             </span>
@@ -169,7 +175,127 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Mobile Search Button & Popover */}
+        <div ref={mobileSearchRef} className="relative md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setIsMobileSearchOpen((prev) => !prev);
+              setSettingsOpen(false);
+              setNotificationsOpen(false);
+              setIsProfileOpen(false);
+            }}
+            aria-label="Search documents and mind maps"
+            aria-expanded={isMobileSearchOpen}
+            className={`gw-button w-9 h-9 rounded-xl flex items-center justify-center text-[var(--gw-text)] cursor-pointer ${
+              isMobileSearchOpen ? 'ring-2 ring-[var(--gw-accent)]' : ''
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {isMobileSearchOpen && (
+            <div className="gw-popover fixed inset-x-3 top-[4.5rem] rounded-2xl overflow-hidden z-50 p-3 space-y-2.5">
+              <div className="gw-search relative flex items-center rounded-xl">
+                <Search className="w-3.5 h-3.5 text-[var(--gw-text-muted)] absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder="ค้นหาเอกสาร, Mind Map..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Search documents and mind maps"
+                  className="w-full h-9 pl-8 pr-8 text-xs bg-transparent text-[var(--gw-text)] placeholder:text-[var(--gw-text-subtle)] focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2 p-0.5 text-[var(--gw-text-muted)] hover:text-[var(--gw-text)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {searchQuery.trim().length > 0 && (
+                <div className="max-h-72 overflow-y-auto space-y-2.5">
+                  {filteredDocs.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-semibold text-[var(--gw-text-muted)] uppercase px-2 mb-1">
+                        เอกสาร (Documents)
+                      </p>
+                      {filteredDocs.map((doc) => (
+                        <button
+                          key={doc.id}
+                          type="button"
+                          onClick={() => {
+                            setIsMobileSearchOpen(false);
+                            setSearchQuery('');
+                            router.push(`/documents/${doc.id}/analyze`);
+                          }}
+                          className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-[var(--gw-accent-soft)] text-left transition-colors group cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-[var(--gw-accent-soft)] text-[var(--gw-accent)] flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] truncate">
+                              {doc.name}
+                            </p>
+                            <p className="text-[11px] text-[var(--gw-text-muted)]">
+                              {doc.fileSize} • {doc.pageCount} หน้า
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {filteredMindMaps.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-semibold text-[var(--gw-text-muted)] uppercase px-2 mb-1">
+                        แผนผังความคิด (Mind Maps)
+                      </p>
+                      {filteredMindMaps.map((map) => (
+                        <button
+                          key={map.id}
+                          type="button"
+                          onClick={() => {
+                            setIsMobileSearchOpen(false);
+                            setSearchQuery('');
+                            router.push(`/mindmaps/${map.id}`);
+                          }}
+                          className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-[var(--gw-accent-soft)] text-left transition-colors group cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-[var(--gw-accent-soft)] text-[var(--gw-accent)] flex items-center justify-center shrink-0">
+                            <GitFork className="w-4 h-4" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] truncate">
+                              {map.title}
+                            </p>
+                            <p className="text-[11px] text-[var(--gw-text-muted)]">
+                              {map.nodeCount} โหนด • {map.documentName}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {filteredDocs.length === 0 && filteredMindMaps.length === 0 && (
+                    <div className="py-4 text-center text-xs text-[var(--gw-text-muted)]">
+                      ไม่พบข้อมูลที่ตรงกับคำค้นหา
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
         {/* Search Bar */}
         <div ref={searchRef} className="relative hidden md:block">
           <div className="gw-search relative flex items-center rounded-xl">
@@ -292,7 +418,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
             }}
             aria-expanded={settingsOpen}
             aria-label="Adjust glass appearance"
-            className={`gw-button min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-9 px-2.5 sm:px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer ${
+            className={`gw-button w-9 h-9 sm:w-auto sm:px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer ${
               settingsOpen ? 'ring-2 ring-[var(--gw-accent)]' : ''
             }`}
           >
@@ -474,7 +600,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
           onClick={toggleTheme}
           aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-          className="gw-button min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-[var(--gw-text)] cursor-pointer"
+          className="gw-button w-9 h-9 rounded-xl flex items-center justify-center text-[var(--gw-text)] cursor-pointer"
         >
           {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
@@ -491,11 +617,11 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
             aria-label="Notifications"
             aria-expanded={notificationsOpen}
             title="การแจ้งเตือน"
-            className="gw-button relative min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-[var(--gw-text)] cursor-pointer"
+            className="gw-button relative w-9 h-9 rounded-xl flex items-center justify-center text-[var(--gw-text)] cursor-pointer"
           >
             <Bell className="w-4 h-4" />
             {unreadCount > 0 && (
-              <span className="absolute top-2.5 right-2.5 sm:top-2 sm:right-2 w-2 h-2 bg-[var(--gw-danger)] rounded-full ring-2 ring-[var(--gw-bg)]" />
+              <span className="absolute top-2 right-2 w-2 h-2 bg-[var(--gw-danger)] rounded-full ring-2 ring-[var(--gw-bg)]" />
             )}
           </button>
 
@@ -573,7 +699,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
             }}
             aria-label="Open user profile menu"
             aria-expanded={isProfileOpen}
-            className="flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-0.5 rounded-xl hover:bg-[var(--gw-accent-soft)] transition-colors cursor-pointer"
+            className="flex items-center justify-center w-9 h-9 p-0.5 rounded-xl hover:bg-[var(--gw-accent-soft)] transition-colors cursor-pointer"
           >
             <img
               src={mockUser.avatar}

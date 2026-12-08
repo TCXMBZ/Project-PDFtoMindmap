@@ -198,8 +198,29 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       pushHistory(currentNodes, edgesRef.current);
 
       const newId = `node-${Date.now()}`;
-      const posX = parent.position.x + (level === 'subtopic' ? 240 : 200);
-      const posY = parent.position.y + (currentNodes.length % 2 === 0 ? 80 : -80);
+      const baseX = parent.position.x + (level === 'subtopic' ? 280 : 300);
+      const baseY = parent.position.y;
+
+      const isOverlapping = (x: number, y: number) =>
+        currentNodes.some(
+          (n) => Math.abs(n.position.x - x) < 220 && Math.abs(n.position.y - y) < 110
+        );
+
+      let posX = baseX;
+      let posY = baseY;
+      for (let step = 0; step < 30; step++) {
+        const offsetY = step === 0 ? 0 : (step % 2 === 1 ? 1 : -1) * Math.ceil(step / 2) * 120;
+        const candidateY = baseY + offsetY;
+        if (!isOverlapping(baseX, candidateY)) {
+          posX = baseX;
+          posY = candidateY;
+          break;
+        }
+        if (step === 29) {
+          posX = baseX + 260;
+          posY = baseY;
+        }
+      }
 
       const newNode: Node = {
         id: newId,

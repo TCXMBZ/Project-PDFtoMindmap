@@ -184,7 +184,7 @@ export default function SharedPage() {
                     </span>
                   </div>
 
-                  <h3 className="font-bold text-base text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] transition-colors line-clamp-1">
+                  <h3 className="font-bold text-base text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] transition-colors leading-snug line-clamp-2">
                     {item.title}
                   </h3>
                   <p className="text-xs text-[var(--gw-text-muted)] mt-1.5 flex items-center gap-1.5">

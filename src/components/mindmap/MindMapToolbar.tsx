@@ -15,8 +15,11 @@ import {
   Save,
   Sparkles,
   Edit2,
-  LayoutGrid
+  LayoutGrid,
+  Sun,
+  Moon
 } from 'lucide-react';
+import { useGlass } from '@/components/layout/GlassContext';
 
 interface MindMapToolbarProps {
   title: string;
@@ -55,6 +58,7 @@ export default function MindMapToolbar({
   isAiGenerating,
   onAutoLayout
 }: MindMapToolbarProps) {
+  const { theme, toggleTheme } = useGlass();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [currentTitle, setCurrentTitle] = useState(title);
 
@@ -107,8 +111,8 @@ export default function MindMapToolbar({
           )}
 
           {/* Save status badge */}
-          <span className="gw-positive hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0">
-            <CheckCircle2 className="w-3 h-3" />
+          <span className="gw-positive hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+            <CheckCircle2 className="w-3 h-3 shrink-0" />
             {isSaved ? 'บันทึกแล้ว' : 'กำลังแก้ไข...'}
           </span>
         </div>
@@ -169,12 +173,23 @@ export default function MindMapToolbar({
       </div>
 
       {/* Right: Actions */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        {/* Light / Dark Theme Toggle */}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          className="gw-button min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-xl flex items-center justify-center text-[var(--gw-text)] cursor-pointer"
+        >
+          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+
         {onAutoLayout && (
           <button
             type="button"
             onClick={onAutoLayout}
-            className="gw-button min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer"
+            className="gw-button min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 cursor-pointer"
             title="จัดเรียงผังอัตโนมัติ"
             aria-label="จัดเรียงผังอัตโนมัติ"
           >
@@ -188,11 +203,12 @@ export default function MindMapToolbar({
           type="button"
           onClick={onAiGenerate}
           disabled={isAiGenerating}
-          className="gw-button-primary hidden lg:flex min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold items-center gap-2 shadow-xs cursor-pointer disabled:opacity-60"
+          className="gw-button-primary flex min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold items-center gap-1.5 sm:gap-2 shadow-xs cursor-pointer disabled:opacity-60"
           title="จัดโครงสร้างอัตโนมัติด้วย AI"
         >
-          <Sparkles className="w-3.5 h-3.5" />
-          {isAiGenerating ? 'กำลังวิเคราะห์...' : 'AI Generate'}
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline">{isAiGenerating ? 'กำลังวิเคราะห์...' : 'AI Generate'}</span>
+          <span className="sm:hidden">{isAiGenerating ? '...' : 'AI'}</span>
         </button>
 
         <button

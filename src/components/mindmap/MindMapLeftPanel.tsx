@@ -190,15 +190,15 @@ export default function MindMapLeftPanel({
       ) : (
         <div className="flex flex-col h-full overflow-hidden p-4 space-y-4">
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 pb-3 pr-11 md:pr-2 border-b gw-divider">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-1.5 pb-3 pr-11 md:pr-0 border-b gw-divider">
+            <div className="flex items-center gap-1.5 min-w-0">
               <FolderTree className="w-4 h-4 text-[var(--gw-accent)] shrink-0" />
-              <h3 className="font-bold text-xs text-[var(--gw-text)] uppercase tracking-wider truncate">
+              <h3 className="font-bold text-[11px] text-[var(--gw-text)] uppercase tracking-wide whitespace-nowrap">
                 Node Structure
               </h3>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="gw-badge text-[11px] font-semibold px-2 py-0.5 rounded-md">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="gw-badge text-[11px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap">
                 {nodes.length} โหนด
               </span>
               <button
