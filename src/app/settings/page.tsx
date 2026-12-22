@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   User,
@@ -70,28 +70,32 @@ function SettingsContent() {
   const { user } = useAuth();
 
   // Form State
-  const [name, setName] = useState(
-    user?.displayName?.trim() || (user?.email ? user.email.split('@')[0] : mockUser.name)
-  );
-  const [email, setEmail] = useState(user?.email || mockUser.email);
+  const defaultName =
+    user?.displayName?.trim() || (user?.email ? user.email.split('@')[0] : mockUser.name);
+  const defaultEmail = user?.email || mockUser.email;
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const [draftEmail, setDraftEmail] = useState<string | null>(null);
+  const name = draftName ?? defaultName;
+  const email = draftEmail ?? defaultEmail;
+  const setName = setDraftName;
+  const setEmail = setDraftEmail;
   const [institution, setInstitution] = useState('วิทยาลัยเทคนิค / สถาบันอาชีวศึกษา');
   const [bio, setBio] = useState('นักศึกษาระดับ ปวส. สาขาวิชาเทคโนโลยีสารสนเทศ');
   const [resetStatus, setResetStatus] = useState('');
-
-  useEffect(() => {
-    if (user) {
-      setName(user.displayName?.trim() || (user.email ? user.email.split('@')[0] : mockUser.name));
-      setEmail(user.email || mockUser.email);
-    }
-  }, [user]);
+  const [isResetting, setIsResetting] = useState(false);
 
   const handlePasswordReset = async () => {
-    if (!email) return;
+    const targetEmail = (user?.email || email).trim();
+    if (!targetEmail || isResetting) return;
+    setResetStatus('');
+    setIsResetting(true);
     try {
-      await sendPasswordReset(email);
-      setResetStatus(`ส่งลิงก์เปลี่ยนรหัสผ่านไปยัง ${email} แล้ว`);
+      await sendPasswordReset(targetEmail);
+      setResetStatus(`ส่งลิงก์เปลี่ยนรหัสผ่านไปยัง ${targetEmail} แล้ว`);
     } catch (error) {
       setResetStatus(getAuthErrorMessage(error));
+    } finally {
+      setIsResetting(false);
     }
   };
 
@@ -313,9 +317,10 @@ function SettingsContent() {
               <button
                 type="button"
                 onClick={handlePasswordReset}
-                className="cursor-pointer gw-button px-4 py-2 rounded-xl text-xs font-semibold"
+                disabled={isResetting}
+                className="cursor-pointer gw-button px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
               >
-                ส่งอีเมลเปลี่ยนรหัสผ่าน (Reset Password)
+                {isResetting ? 'กำลังส่งอีเมล...' : 'ส่งอีเมลเปลี่ยนรหัสผ่าน (Reset Password)'}
               </button>
               {resetStatus && (
                 <p className="text-xs font-medium text-[var(--gw-accent)]">{resetStatus}</p>

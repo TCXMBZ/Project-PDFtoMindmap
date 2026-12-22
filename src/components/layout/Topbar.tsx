@@ -67,7 +67,8 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
   const userEmail = user?.email || mockUser.email;
   const userPhotoURL = user?.photoURL || null;
   const userInitial = displayName.charAt(0).toUpperCase() || 'U';
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const avatarFailed = Boolean(userPhotoURL && failedAvatarUrl === userPhotoURL);
 
   const handleSignOut = async () => {
     setIsProfileOpen(false);
@@ -726,7 +727,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
                 src={userPhotoURL}
                 alt={displayName}
                 referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
+                onError={() => setFailedAvatarUrl(userPhotoURL)}
                 className="w-8 h-8 rounded-full object-cover ring-2 ring-[var(--gw-accent-soft)] shrink-0"
               />
             ) : (

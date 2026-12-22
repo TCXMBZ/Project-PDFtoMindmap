@@ -171,6 +171,8 @@ export default function FlipAuthCard() {
       <div className="uiverse-flip-card-inner">
         {/* ================= FRONT SIDE: SIGN IN ================= */}
         <div
+          inert={isFlipped}
+          aria-hidden={isFlipped}
           className={`uiverse-flip-card-front gw-glass p-7 sm:p-9 flex flex-col justify-between ${
             isFlipped ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
@@ -326,6 +328,8 @@ export default function FlipAuthCard() {
 
         {/* ================= BACK SIDE: REGISTER ================= */}
         <div
+          inert={!isFlipped}
+          aria-hidden={!isFlipped}
           className={`uiverse-flip-card-back gw-glass p-6 sm:p-8 flex flex-col justify-between ${
             isFlipped ? 'pointer-events-auto' : 'pointer-events-none'
           }`}

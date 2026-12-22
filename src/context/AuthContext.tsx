@@ -7,7 +7,6 @@ import {
   handleGoogleRedirectResult,
   logoutUser as firebaseLogout,
 } from '@/lib/auth';
-import { upsertUserDocument } from '@/lib/firestore';
 
 export interface AuthContextValue {
   user: User | null;
@@ -26,7 +25,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
-      setLoading(false);
       return;
     }
 
@@ -39,10 +37,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!isMounted) return;
       setUser(firebaseUser);
       setLoading(false);
-
-      if (firebaseUser) {
-        upsertUserDocument(firebaseUser).catch(() => {});
-      }
     });
 
     return () => {
