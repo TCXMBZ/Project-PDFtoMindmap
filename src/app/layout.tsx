@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Inter, Sarabun } from "next/font/google";
 import { GlassProvider } from "@/components/layout/GlassContext";
+import { AuthProvider } from "@/context/AuthContext";
+import AuthGuard from "@/components/auth/AuthGuard";
 import "./globals.css";
 
 const inter = Inter({
@@ -34,7 +37,13 @@ export default function RootLayout({
       className={`${inter.variable} ${sarabun.variable} h-full`}
     >
       <body className="min-h-full bg-[var(--gw-bg)] text-[var(--gw-text)] antialiased">
-        <GlassProvider>{children}</GlassProvider>
+        <GlassProvider>
+          <AuthProvider>
+            <Suspense fallback={null}>
+              <AuthGuard>{children}</AuthGuard>
+            </Suspense>
+          </AuthProvider>
+        </GlassProvider>
       </body>
     </html>
   );

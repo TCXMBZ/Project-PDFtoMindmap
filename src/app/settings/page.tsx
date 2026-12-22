@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   User,
@@ -27,6 +27,8 @@ import {
   GlassPresetName,
 } from '@/components/layout/GlassContext';
 import { mockUser } from '@/data/mockUser';
+import { useAuth } from '@/hooks/useAuth';
+import { sendPasswordReset, getAuthErrorMessage } from '@/lib/auth';
 
 type SettingsTab = 'profile' | 'account' | 'appearance' | 'preferences';
 
@@ -65,11 +67,33 @@ function SettingsContent() {
     setBackgroundImage,
   } = useGlass();
 
+  const { user } = useAuth();
+
   // Form State
-  const [name, setName] = useState(mockUser.name);
-  const [email, setEmail] = useState(mockUser.email);
+  const [name, setName] = useState(
+    user?.displayName?.trim() || (user?.email ? user.email.split('@')[0] : mockUser.name)
+  );
+  const [email, setEmail] = useState(user?.email || mockUser.email);
   const [institution, setInstitution] = useState('วิทยาลัยเทคนิค / สถาบันอาชีวศึกษา');
   const [bio, setBio] = useState('นักศึกษาระดับ ปวส. สาขาวิชาเทคโนโลยีสารสนเทศ');
+  const [resetStatus, setResetStatus] = useState('');
+
+  useEffect(() => {
+    if (user) {
+      setName(user.displayName?.trim() || (user.email ? user.email.split('@')[0] : mockUser.name));
+      setEmail(user.email || mockUser.email);
+    }
+  }, [user]);
+
+  const handlePasswordReset = async () => {
+    if (!email) return;
+    try {
+      await sendPasswordReset(email);
+      setResetStatus(`ส่งลิงก์เปลี่ยนรหัสผ่านไปยัง ${email} แล้ว`);
+    } catch (error) {
+      setResetStatus(getAuthErrorMessage(error));
+    }
+  };
 
   // Preferences State
   const [aiLanguage, setAiLanguage] = useState<'th' | 'en'>('th');
@@ -145,11 +169,18 @@ function SettingsContent() {
           >
             <div className="flex flex-col sm:flex-row sm:items-center gap-5 pb-6 border-b border-[var(--gw-border)]">
               <div className="relative w-20 h-20 shrink-0">
-                <img
-                  src={mockUser.avatar}
-                  alt={name}
-                  className="w-20 h-20 rounded-full object-cover ring-4 ring-[var(--gw-accent-soft)]"
-                />
+                {user?.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={name}
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 rounded-full object-cover ring-4 ring-[var(--gw-accent-soft)]"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-full bg-[var(--gw-accent)] text-white text-2xl font-bold flex items-center justify-center ring-4 ring-[var(--gw-accent-soft)]">
+                    {(name.charAt(0) || 'U').toUpperCase()}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => alert('คลิกเพื่อเปลี่ยนรูปภาพประจำตัว')}
@@ -281,11 +312,14 @@ function SettingsContent() {
               </h4>
               <button
                 type="button"
-                onClick={() => alert('เปิดหน้าต่างเปลี่ยนรหัสผ่านจำลอง')}
+                onClick={handlePasswordReset}
                 className="cursor-pointer gw-button px-4 py-2 rounded-xl text-xs font-semibold"
               >
-                เปลี่ยนรหัสผ่าน (Change Password)
+                ส่งอีเมลเปลี่ยนรหัสผ่าน (Reset Password)
               </button>
+              {resetStatus && (
+                <p className="text-xs font-medium text-[var(--gw-accent)]">{resetStatus}</p>
+              )}
             </div>
           </div>
         )}

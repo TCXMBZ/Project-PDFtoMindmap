@@ -22,9 +22,14 @@ import RecentMindMapsGrid from '@/components/dashboard/RecentMindMapsGrid';
 import { mockDocuments } from '@/data/mockDocuments';
 import { mockMindMapsList } from '@/data/mockMindMaps';
 import { mockUser } from '@/data/mockUser';
+import { useAuth } from '@/hooks/useAuth';
 
 export default function DashboardPage() {
-  const firstName = mockUser.name.split(' ')[0];
+  const { user } = useAuth();
+  const displayName =
+    user?.displayName?.trim() ||
+    (user?.email ? user.email.split('@')[0] : mockUser.name);
+  const firstName = displayName.split(' ')[0];
 
   return (
     <AppLayout>

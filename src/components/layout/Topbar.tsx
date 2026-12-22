@@ -24,6 +24,7 @@ import {
 import { mockUser, mockNotifications } from '@/data/mockUser';
 import { mockDocuments } from '@/data/mockDocuments';
 import { mockMindMapsList } from '@/data/mockMindMaps';
+import { useAuth } from '@/hooks/useAuth';
 import {
   GLASS_LIMITS,
   GLASS_PRESETS,
@@ -47,6 +48,7 @@ const TINT_SWATCHES = [
 
 export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) {
   const router = useRouter();
+  const { user, signOut } = useAuth();
   const {
     glass,
     updateGlass,
@@ -58,6 +60,24 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
     settingsOpen,
     setSettingsOpen,
   } = useGlass();
+
+  const displayName =
+    user?.displayName?.trim() ||
+    (user?.email ? user.email.split('@')[0] : mockUser.name);
+  const userEmail = user?.email || mockUser.email;
+  const userPhotoURL = user?.photoURL || null;
+  const userInitial = displayName.charAt(0).toUpperCase() || 'U';
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const handleSignOut = async () => {
+    setIsProfileOpen(false);
+    try {
+      await signOut();
+      router.replace('/login');
+    } catch (error) {
+      console.error('Sign out failed:', error);
+    }
+  };
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -699,20 +719,31 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
             }}
             aria-label="Open user profile menu"
             aria-expanded={isProfileOpen}
-            className="flex items-center justify-center w-9 h-9 p-0.5 rounded-xl hover:bg-[var(--gw-accent-soft)] transition-colors cursor-pointer"
+            className="flex items-center gap-2 h-9 px-1.5 rounded-xl hover:bg-[var(--gw-accent-soft)] transition-colors cursor-pointer"
           >
-            <img
-              src={mockUser.avatar}
-              alt={mockUser.name}
-              className="w-8 h-8 rounded-full object-cover ring-2 ring-[var(--gw-accent-soft)]"
-            />
+            {userPhotoURL && !avatarFailed ? (
+              <img
+                src={userPhotoURL}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-8 h-8 rounded-full object-cover ring-2 ring-[var(--gw-accent-soft)] shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[var(--gw-accent)] text-white text-xs font-bold flex items-center justify-center ring-2 ring-[var(--gw-accent-soft)] shrink-0">
+                {userInitial}
+              </div>
+            )}
+            <span className="hidden xl:inline-block max-w-[120px] truncate text-xs font-semibold text-[var(--gw-text)] pr-1">
+              {displayName}
+            </span>
           </button>
 
           {isProfileOpen && (
-            <div className="gw-popover fixed inset-x-3 top-[4.5rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-60 rounded-2xl overflow-hidden z-50">
+            <div className="gw-popover fixed inset-x-3 top-[4.5rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-64 rounded-2xl overflow-hidden z-50">
               <div className="p-4 border-b border-[var(--gw-border)]">
-                <p className="text-sm font-semibold text-[var(--gw-text)]">{mockUser.name}</p>
-                <p className="text-xs text-[var(--gw-text-muted)] truncate">{mockUser.email}</p>
+                <p className="text-sm font-semibold text-[var(--gw-text)] truncate">{displayName}</p>
+                <p className="text-xs text-[var(--gw-text-muted)] truncate">{userEmail}</p>
                 <div className="gw-badge mt-2 text-[11px] font-medium px-2 py-0.5 rounded-md inline-block">
                   {mockUser.plan}
                 </div>
@@ -740,10 +771,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
               <div className="p-2 border-t border-[var(--gw-border)]">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsProfileOpen(false);
-                    router.push('/login');
-                  }}
+                  onClick={handleSignOut}
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-[var(--gw-danger)] hover:bg-[var(--gw-danger)]/10 rounded-xl transition-colors cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
