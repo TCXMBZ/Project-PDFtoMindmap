@@ -19,6 +19,7 @@ import {
 import AppLayout from '@/components/layout/AppLayout';
 import { mockDocuments } from '@/data/mockDocuments';
 import { DocumentItem, FileType } from '@/types';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 
 const SIZE_UNITS: Record<string, number> = {
   B: 1,
@@ -72,6 +73,7 @@ export default function DocumentsPage() {
   const [selectedType, setSelectedType] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'date' | 'name' | 'size'>('date');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   // Filter & Sort
   const filteredDocuments = useMemo(() => {
@@ -91,9 +93,13 @@ export default function DocumentsPage() {
   }, [documents, searchQuery, selectedType, sortBy]);
 
   const handleDelete = (id: string, name: string) => {
-    if (confirm(`คุณต้องการลบเอกสาร "${name}" ใช่หรือไม่?`)) {
-      setDocuments((prev) => prev.filter((d) => d.id !== id));
-    }
+    setPendingDelete({ id, name });
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    setDocuments((prev) => prev.filter((d) => d.id !== pendingDelete.id));
+    setPendingDelete(null);
   };
 
   const getFileIcon = (type: FileType) => {
@@ -442,6 +448,21 @@ export default function DocumentsPage() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+        mode="confirm"
+        variant="danger"
+        title="ยืนยันการลบเอกสาร"
+        message={
+          pendingDelete
+            ? `คุณต้องการลบเอกสาร "${pendingDelete.name}" ใช่หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้`
+            : ''
+        }
+        confirmText="ลบเอกสาร"
+      />
     </AppLayout>
   );
 }

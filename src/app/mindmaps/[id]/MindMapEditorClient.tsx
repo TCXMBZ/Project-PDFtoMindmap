@@ -24,6 +24,7 @@ import MindMapLeftPanel from '@/components/mindmap/MindMapLeftPanel';
 import MindMapRightPanel from '@/components/mindmap/MindMapRightPanel';
 import ExportModal from '@/components/mindmap/ExportModal';
 import ShareModal from '@/components/mindmap/ShareModal';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 import { initialMindMapData } from '@/data/mockMindMaps';
 
 interface MindMapEditorClientProps {
@@ -92,6 +93,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   // Modals
   const [exportOpen, setExportOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [rootDeleteAlertOpen, setRootDeleteAlertOpen] = useState(false);
   const [isSaved, setIsSaved] = useState(true);
   const [isAiGenerating, setIsAiGenerating] = useState(false);
 
@@ -305,7 +307,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
       if (nodeId === 'root') {
-        alert('ไม่สามารถลบโหนดหลัก (Root Node) ได้');
+        setRootDeleteAlertOpen(true);
         return;
       }
       pushHistory(nodesRef.current, edgesRef.current);
@@ -855,6 +857,15 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         isOpen={shareOpen}
         onClose={() => setShareOpen(false)}
         mindMapTitle={title}
+      />
+      <ConfirmModal
+        isOpen={rootDeleteAlertOpen}
+        onClose={() => setRootDeleteAlertOpen(false)}
+        mode="alert"
+        variant="danger"
+        title="ไม่สามารถลบโหนดหลักได้"
+        message="โหนดหลัก (Root Node) เป็นจุดศูนย์กลางของแผนผังความคิด จึงไม่สามารถลบออกได้"
+        confirmText="รับทราบ"
       />
     </div>
   );

@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { DocumentItem } from '@/types';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 
 interface RecentDocumentsTableProps {
   documents: DocumentItem[];
@@ -25,6 +26,7 @@ export default function RecentDocumentsTable({
 }: RecentDocumentsTableProps) {
   const router = useRouter();
   const [docList, setDocList] = useState(documents);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   const getFileIcon = (type: string) => {
     switch (type) {
@@ -81,10 +83,14 @@ export default function RecentDocumentsTable({
   };
 
   const handleDelete = (id: string, name: string) => {
-    if (confirm(`คุณต้องการลบเอกสาร "${name}" ใช่หรือไม่?`)) {
-      setDocList((prev) => prev.filter((d) => d.id !== id));
-      if (onDelete) onDelete(id);
-    }
+    setPendingDelete({ id, name });
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    setDocList((prev) => prev.filter((d) => d.id !== pendingDelete.id));
+    if (onDelete) onDelete(pendingDelete.id);
+    setPendingDelete(null);
   };
 
   return (
@@ -207,6 +213,21 @@ export default function RecentDocumentsTable({
           </div>
         ))}
       </div>
+
+      <ConfirmModal
+        isOpen={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+        mode="confirm"
+        variant="danger"
+        title="ยืนยันการลบเอกสาร"
+        message={
+          pendingDelete
+            ? `คุณต้องการลบเอกสาร "${pendingDelete.name}" ใช่หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้`
+            : ''
+        }
+        confirmText="ลบเอกสาร"
+      />
     </div>
   );
 }

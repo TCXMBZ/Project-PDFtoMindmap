@@ -29,6 +29,7 @@ import {
 import { mockUser } from '@/data/mockUser';
 import { useAuth } from '@/hooks/useAuth';
 import { sendPasswordReset, getAuthErrorMessage } from '@/lib/auth';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 
 type SettingsTab = 'profile' | 'account' | 'appearance' | 'preferences';
 
@@ -83,6 +84,7 @@ function SettingsContent() {
   const [bio, setBio] = useState('นักศึกษาระดับ ปวส. สาขาวิชาเทคโนโลยีสารสนเทศ');
   const [resetStatus, setResetStatus] = useState('');
   const [isResetting, setIsResetting] = useState(false);
+  const [avatarAlertOpen, setAvatarAlertOpen] = useState(false);
 
   const handlePasswordReset = async () => {
     const targetEmail = (user?.email || email).trim();
@@ -187,7 +189,7 @@ function SettingsContent() {
                 )}
                 <button
                   type="button"
-                  onClick={() => alert('คลิกเพื่อเปลี่ยนรูปภาพประจำตัว')}
+                  onClick={() => setAvatarAlertOpen(true)}
                   className="cursor-pointer absolute bottom-0 right-0 p-1.5 rounded-full gw-button-primary shadow-sm"
                   title="เปลี่ยนรูปภาพ"
                   aria-label="เปลี่ยนรูปภาพประจำตัว"
@@ -674,6 +676,16 @@ function SettingsContent() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={avatarAlertOpen}
+        onClose={() => setAvatarAlertOpen(false)}
+        mode="alert"
+        variant="info"
+        title="เปลี่ยนรูปภาพประจำตัว"
+        message="ฟีเจอร์อัปโหลดรูปภาพประจำตัวกำลังอยู่ในโหมด Prototype คุณสามารถเชื่อมต่อ Cloud Storage เพื่ออัปโหลดรูปภาพจริงได้ในขั้นตอนถัดไป"
+        confirmText="รับทราบ"
+      />
     </AppLayout>
   );
 }

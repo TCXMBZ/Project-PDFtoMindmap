@@ -15,11 +15,13 @@ import {
 import AppLayout from '@/components/layout/AppLayout';
 import { mockMindMapsList } from '@/data/mockMindMaps';
 import { MindMapItem } from '@/types';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 
 export default function MindMapsListPage() {
   const router = useRouter();
   const [mindmaps, setMindmaps] = useState<MindMapItem[]>(mockMindMapsList);
   const [searchQuery, setSearchQuery] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
 
   const filtered = mindmaps.filter((m) =>
     m.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -27,9 +29,13 @@ export default function MindMapsListPage() {
   );
 
   const handleDelete = (id: string, title: string) => {
-    if (confirm(`คุณต้องการลบแผนผังความคิด "${title}" ใช่หรือไม่?`)) {
-      setMindmaps((prev) => prev.filter((m) => m.id !== id));
-    }
+    setPendingDelete({ id, title });
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    setMindmaps((prev) => prev.filter((m) => m.id !== pendingDelete.id));
+    setPendingDelete(null);
   };
 
   return (
@@ -147,6 +153,21 @@ export default function MindMapsListPage() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+        mode="confirm"
+        variant="danger"
+        title="ยืนยันการลบแผนผังความคิด"
+        message={
+          pendingDelete
+            ? `คุณต้องการลบแผนผังความคิด "${pendingDelete.title}" ใช่หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้`
+            : ''
+        }
+        confirmText="ลบแผนผัง"
+      />
     </AppLayout>
   );
 }

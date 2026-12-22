@@ -16,6 +16,7 @@ import AppLayout from '@/components/layout/AppLayout';
 import { initialChatMessages, mockAiResponses } from '@/data/mockChat';
 import { mockDocuments } from '@/data/mockDocuments';
 import { ChatMessage } from '@/types';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 
 function renderFormattedText(text: string): React.ReactNode {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
@@ -37,6 +38,7 @@ export default function ChatPage() {
   const [isTyping, setIsTyping] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('doc-1');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [clearChatOpen, setClearChatOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -110,9 +112,12 @@ export default function ChatPage() {
   };
 
   const handleClearChat = () => {
-    if (confirm('คุณต้องการล้างประวัติการสนทนานี้ใช่หรือไม่?')) {
-      setMessages(initialChatMessages);
-    }
+    setClearChatOpen(true);
+  };
+
+  const confirmClearChat = () => {
+    setMessages(initialChatMessages);
+    setClearChatOpen(false);
   };
 
   return (
@@ -374,6 +379,17 @@ export default function ChatPage() {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={clearChatOpen}
+        onClose={() => setClearChatOpen(false)}
+        onConfirm={confirmClearChat}
+        mode="confirm"
+        variant="danger"
+        title="ยืนยันการล้างประวัติการสนทนา"
+        message="คุณต้องการล้างข้อความสนทนาทั้งหมดในหน้านี้ใช่หรือไม่? ข้อความจะถูกรีเซ็ตกลับเป็นข้อความเริ่มต้น"
+        confirmText="ล้างประวัติแชท"
+      />
     </AppLayout>
   );
 }
