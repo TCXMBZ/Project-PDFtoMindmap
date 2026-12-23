@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -12,50 +12,81 @@ import {
   ShieldCheck,
   Cpu,
   FileCheck2,
-  Sparkles
+  Sparkles,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
+import { useAuth } from '@/hooks/useAuth';
+import { createDocumentAndMindMap } from '@/lib/firestore';
+import type { FileType } from '@/types';
+import type { Edge, Node } from '@xyflow/react';
+
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+type ProcessStep = 'idle' | 'uploading' | 'extracting' | 'analyzing' | 'saving' | 'done';
+
+const STEP_LABELS: Record<Exclude<ProcessStep, 'idle'>, { label: string; progress: number }> = {
+  uploading: { label: 'กำลังเตรียมและอัปโหลดไฟล์...', progress: 22 },
+  extracting: { label: 'กำลังสกัดข้อความจากเอกสาร...', progress: 45 },
+  analyzing: { label: 'Gemini AI กำลังสรุปเนื้อหาและสร้าง Mind Map...', progress: 74 },
+  saving: { label: 'กำลังบันทึกลงคลังข้อมูลส่วนตัว (Firestore)...', progress: 92 },
+  done: { label: 'วิเคราะห์และบันทึกเสร็จสมบูรณ์ กำลังเปิดหน้าสรุปผล...', progress: 100 },
+};
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function detectFileType(name: string): FileType | null {
+  const ext = name.split('.').pop()?.toLowerCase();
+  if (ext === 'pdf' || ext === 'docx' || ext === 'txt') return ext;
+  return null;
+}
 
 export default function DocumentUploadPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const uploadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (uploadIntervalRef.current) {
-        clearInterval(uploadIntervalRef.current);
-        uploadIntervalRef.current = null;
-      }
-    };
-  }, []);
 
   const [isDragging, setIsDragging] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<{
-    name: string;
-    size: string;
-    type: string;
-  } | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [isUploading, setIsUploading] = useState(false);
-  const [isCompleted, setIsCompleted] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [step, setStep] = useState<ProcessStep>('idle');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const isBusy = step !== 'idle' && step !== 'done';
+
+  const selectFile = (file: File) => {
+    setErrorMsg('');
+    const type = detectFileType(file.name);
+    if (!type) {
+      setErrorMsg('รองรับเฉพาะไฟล์ประเภท PDF, DOCX และ TXT เท่านั้น');
+      return;
+    }
+    if (file.size === 0) {
+      setErrorMsg('ไฟล์ที่เลือกไม่มีข้อมูล กรุณาเลือกไฟล์อื่น');
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setErrorMsg('ขนาดไฟล์เกิน 10 MB กรุณาเลือกไฟล์ที่มีขนาดไม่เกิน 10 MB');
+      return;
+    }
+    setSelectedFile(file);
+    setStep('idle');
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-      setSelectedFile({
-        name: file.name,
-        size: sizeMB,
-        type: file.name.split('.').pop() || 'pdf'
-      });
-      simulateUpload();
+      selectFile(e.target.files[0]);
     }
+    e.target.value = '';
   };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragging(true);
+    if (!isBusy) setIsDragging(true);
   };
 
   const handleDragLeave = () => {
@@ -65,56 +96,75 @@ export default function DocumentUploadPage() {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
+    if (isBusy) return;
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-      setSelectedFile({
-        name: file.name,
-        size: sizeMB,
-        type: file.name.split('.').pop() || 'pdf'
+      selectFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  const handleStartAnalyze = async () => {
+    if (!selectedFile || isBusy) return;
+    setErrorMsg('');
+
+    if (!user) {
+      setErrorMsg('กรุณาเข้าสู่ระบบก่อนอัปโหลดและวิเคราะห์เอกสาร เพื่อบันทึกข้อมูลลงบัญชีของคุณ');
+      return;
+    }
+
+    let stepTimer: ReturnType<typeof setTimeout> | null = null;
+    let stepTimer2: ReturnType<typeof setTimeout> | null = null;
+
+    try {
+      setStep('uploading');
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+
+      stepTimer = setTimeout(() => setStep('extracting'), 450);
+      stepTimer2 = setTimeout(() => setStep('analyzing'), 1300);
+
+      const response = await fetch('/api/analyze', {
+        method: 'POST',
+        body: formData,
       });
-      simulateUpload();
-    }
-  };
 
-  const simulateUpload = () => {
-    if (uploadIntervalRef.current) {
-      clearInterval(uploadIntervalRef.current);
-      uploadIntervalRef.current = null;
-    }
+      if (stepTimer) clearTimeout(stepTimer);
+      if (stepTimer2) clearTimeout(stepTimer2);
 
-    let currentProgress = 15;
-    setIsUploading(true);
-    setUploadProgress(currentProgress);
-    setIsCompleted(false);
-
-    uploadIntervalRef.current = setInterval(() => {
-      currentProgress = Math.min(100, currentProgress + 20);
-      setUploadProgress(currentProgress);
-
-      if (currentProgress >= 100) {
-        if (uploadIntervalRef.current) {
-          clearInterval(uploadIntervalRef.current);
-          uploadIntervalRef.current = null;
-        }
-        setIsUploading(false);
-        setIsCompleted(true);
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'ไม่สามารถวิเคราะห์เอกสารได้ กรุณาลองใหม่อีกครั้ง');
       }
-    }, 250);
+
+      setStep('saving');
+
+      const { documentId } = await createDocumentAndMindMap({
+        userId: user.uid,
+        file: selectedFile,
+        name: data.name as string,
+        fileType: data.fileType as FileType,
+        fileSize: data.fileSize as string,
+        pageCount: data.pageCount as number,
+        extractedText: data.extractedText as string,
+        overview: data.overview as string,
+        topics: data.topics as string[],
+        keywords: data.keywords as string[],
+        summary: data.summary as string[],
+        mindmap: data.mindmap as { title: string; nodes: Node[]; edges: Edge[] },
+      });
+
+      setStep('done');
+      router.push(`/documents/${documentId}/analyze`);
+    } catch (err) {
+      if (stepTimer) clearTimeout(stepTimer);
+      if (stepTimer2) clearTimeout(stepTimer2);
+      setStep('idle');
+      setErrorMsg(
+        err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการประมวลผลเอกสาร กรุณาลองใหม่อีกครั้ง'
+      );
+    }
   };
 
-  const handleChooseSample = (sampleName: string, size: string) => {
-    setSelectedFile({
-      name: sampleName,
-      size: size,
-      type: sampleName.split('.').pop() || 'pdf'
-    });
-    simulateUpload();
-  };
-
-  const handleStartAnalyze = () => {
-    router.push('/documents/doc-1/analyze');
-  };
+  const activeStepInfo = step !== 'idle' ? STEP_LABELS[step] : null;
 
   return (
     <AppLayout>
@@ -129,9 +179,25 @@ export default function DocumentUploadPage() {
             Upload Your Document
           </h1>
           <p className="text-sm text-[var(--gw-text-muted)] max-w-lg mx-auto">
-            อัปโหลดเอกสารของคุณเพื่อให้ AI วิเคราะห์เนื้อหา สกัดแนวคิดสำคัญ และเปลี่ยนเป็นแผนผังความคิด (Mind Map)
+            อัปโหลดเอกสารของคุณเพื่อให้ Gemini AI วิเคราะห์เนื้อหา สกัดแนวคิดสำคัญ และสร้างแผนผังความคิด (Mind Map) จริงอัตโนมัติ
           </p>
         </div>
+
+        {/* Not logged in warning */}
+        {!authLoading && !user && (
+          <div className="gw-panel rounded-2xl p-4 border border-amber-500/30 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-[var(--gw-text)]">
+              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+              <span>กรุณาเข้าสู่ระบบก่อนอัปโหลดเอกสาร เพื่อให้ระบบบันทึกไฟล์และ Mind Map ลงในบัญชีของคุณ</span>
+            </div>
+            <Link
+              href="/login"
+              className="gw-button-primary px-4 py-2 rounded-xl text-xs font-semibold shrink-0 text-center"
+            >
+              เข้าสู่ระบบ
+            </Link>
+          </div>
+        )}
 
         {/* Upload Card */}
         <div className="gw-panel gw-reveal rounded-2xl p-6 sm:p-8">
@@ -141,6 +207,7 @@ export default function DocumentUploadPage() {
             ref={fileInputRef}
             onChange={handleFileChange}
             accept=".pdf,.docx,.txt"
+            disabled={isBusy}
             className="hidden"
           />
 
@@ -149,8 +216,10 @@ export default function DocumentUploadPage() {
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-2xl p-8 sm:p-12 text-center cursor-pointer transition duration-200 group ${
+            onClick={() => !isBusy && fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-2xl p-8 sm:p-12 text-center transition duration-200 group ${
+              isBusy ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+            } ${
               isDragging
                 ? 'border-[var(--gw-accent)] bg-[var(--gw-accent-soft)] scale-[0.99]'
                 : 'border-[var(--gw-border-strong)] hover:border-[var(--gw-accent)] hover:bg-[var(--gw-accent-soft)]/40'
@@ -164,63 +233,57 @@ export default function DocumentUploadPage() {
               ลากไฟล์มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์
             </h3>
             <p className="text-xs text-[var(--gw-text-muted)] mt-1.5">
-              รองรับไฟล์ <strong className="text-[var(--gw-text)]">PDF, DOCX, TXT</strong> (ขนาดไฟล์สูงสุด 25 MB)
+              รองรับไฟล์ <strong className="text-[var(--gw-text)]">PDF, DOCX, TXT</strong> (ขนาดไฟล์สูงสุด 10 MB)
             </p>
 
             <button
               type="button"
-              className="gw-button-primary mt-5 px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+              disabled={isBusy}
+              className="gw-button-primary mt-5 px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               Browse Files
             </button>
           </div>
 
-          {/* Sample quick upload chips */}
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
-            <span className="text-[var(--gw-text-muted)]">หรือลองไฟล์ตัวอย่าง:</span>
-            <button
-              type="button"
-              onClick={() => handleChooseSample('Database System.pdf', '3.8 MB')}
-              className="gw-button px-2.5 py-1 rounded-lg text-[var(--gw-text)] hover:text-[var(--gw-accent)] cursor-pointer"
-            >
-              Database System.pdf (3.8 MB)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleChooseSample('Network Fundamentals.pdf', '5.2 MB')}
-              className="gw-button px-2.5 py-1 rounded-lg text-[var(--gw-text)] hover:text-[var(--gw-accent)] cursor-pointer"
-            >
-              Network Fundamentals.pdf (5.2 MB)
-            </button>
-          </div>
+          {/* Error Banner */}
+          {errorMsg && (
+            <div className="mt-5 p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-500">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="leading-relaxed">{errorMsg}</span>
+            </div>
+          )}
 
-          {/* Upload Progress Preview */}
+          {/* Selected File & Live Progress */}
           {selectedFile && (
             <div className="mt-6 p-4 rounded-xl gw-glass animate-in fade-in duration-200">
               <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-lg gw-badge flex items-center justify-center shrink-0">
                     <FileText className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-xs font-semibold text-[var(--gw-text)] truncate max-w-xs sm:max-w-md">
                       {selectedFile.name}
                     </p>
-                    <p className="text-[11px] text-[var(--gw-text-muted)]">{selectedFile.size}</p>
+                    <p className="text-[11px] text-[var(--gw-text-muted)]">
+                      {formatFileSize(selectedFile.size)} • .{detectFileType(selectedFile.name)?.toUpperCase()}
+                    </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-semibold text-[var(--gw-accent)]">
-                    {uploadProgress}%
-                  </span>
-                  {!isUploading && (
+                <div className="flex items-center gap-3 shrink-0">
+                  {activeStepInfo && (
+                    <span className="text-xs font-semibold text-[var(--gw-accent)]">
+                      {activeStepInfo.progress}%
+                    </span>
+                  )}
+                  {!isBusy && (
                     <button
                       type="button"
                       onClick={() => {
                         setSelectedFile(null);
-                        setUploadProgress(0);
-                        setIsCompleted(false);
+                        setStep('idle');
+                        setErrorMsg('');
                       }}
                       className="p-1 rounded-md text-[var(--gw-text-muted)] hover:text-[var(--gw-danger)] cursor-pointer"
                       aria-label="ลบไฟล์ที่เลือก"
@@ -231,24 +294,38 @@ export default function DocumentUploadPage() {
                 </div>
               </div>
 
-              {/* Progress bar */}
-              <div
-                className="w-full h-2 rounded-full overflow-hidden"
-                style={{ background: 'rgba(var(--gw-surface-rgb), 0.5)' }}
-              >
-                <div
-                  className="h-full transition-[width] duration-300 ease-out rounded-full"
-                  style={{
-                    width: `${uploadProgress}%`,
-                    background: 'var(--gw-accent)'
-                  }}
-                />
-              </div>
-
-              {isCompleted && (
-                <div className="mt-3 flex items-center gap-2 text-xs font-semibold text-[var(--gw-positive)]">
-                  <CheckCircle2 className="w-4 h-4" />
-                  อัปโหลดไฟล์เสร็จสมบูรณ์ พร้อมให้ AI วิเคราะห์
+              {/* Progress bar when analyzing */}
+              {activeStepInfo ? (
+                <>
+                  <div
+                    className="w-full h-2 rounded-full overflow-hidden mt-3"
+                    style={{ background: 'rgba(var(--gw-surface-rgb), 0.5)' }}
+                  >
+                    <div
+                      className="h-full transition-[width] duration-500 ease-out rounded-full"
+                      style={{
+                        width: `${activeStepInfo.progress}%`,
+                        background: 'var(--gw-accent)',
+                      }}
+                    />
+                  </div>
+                  <div
+                    className={`mt-3 flex items-center gap-2 text-xs font-semibold ${
+                      step === 'done' ? 'text-[var(--gw-positive)]' : 'text-[var(--gw-accent)]'
+                    }`}
+                  >
+                    {step === 'done' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    )}
+                    <span>{activeStepInfo.label}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="mt-2 flex items-center gap-2 text-xs font-medium text-[var(--gw-positive)]">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  เลือกไฟล์แล้ว กดปุ่ม &ldquo;Analyze Document&rdquo; เพื่อเริ่มวิเคราะห์ด้วย Gemini AI
                 </div>
               )}
             </div>
@@ -266,16 +343,25 @@ export default function DocumentUploadPage() {
             <button
               type="button"
               onClick={handleStartAnalyze}
-              disabled={!selectedFile || isUploading}
+              disabled={!selectedFile || isBusy}
               className={`px-6 py-2.5 rounded-xl text-xs font-semibold transition flex items-center gap-2 ${
-                selectedFile && !isUploading
+                selectedFile && !isBusy
                   ? 'gw-button-primary shadow-md cursor-pointer'
                   : 'opacity-45 cursor-not-allowed gw-button'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
-              Analyze Document
-              <ArrowRight className="w-3.5 h-3.5" />
+              {isBusy ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  กำลังประมวลผล...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  Analyze Document
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -287,9 +373,9 @@ export default function DocumentUploadPage() {
               <Cpu className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-[var(--gw-text)]">1. สกัดเนื้อหาอัจฉริยะ</h4>
+              <h4 className="font-bold text-xs text-[var(--gw-text)]">1. สกัดข้อความอัจฉริยะ</h4>
               <p className="text-[11px] text-[var(--gw-text-muted)] mt-1 leading-relaxed">
-                ระบบสกัดข้อความ โครงสร้างหัวข้อ และตารางข้อมูลอย่างแม่นยำ
+                อ่านข้อความจากไฟล์ PDF, DOCX และ TXT บนเซิร์ฟเวอร์อย่างแม่นยำ
               </p>
             </div>
           </div>
@@ -299,9 +385,9 @@ export default function DocumentUploadPage() {
               <FileCheck2 className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-[var(--gw-text)]">2. ค้นหาคีย์เวิร์ดสำคัญ</h4>
+              <h4 className="font-bold text-xs text-[var(--gw-text)]">2. วิเคราะห์ด้วย Gemini AI</h4>
               <p className="text-[11px] text-[var(--gw-text-muted)] mt-1 leading-relaxed">
-                ประมวลผลความหมาย เชื่อมโยงคำศัพท์หลักและความสัมพันธ์ของหัวข้อย่อย
+                สรุปสาระสำคัญ แยกหัวข้อหลัก คำสำคัญ และจัดโครงสร้าง Mind Map อัตโนมัติ
               </p>
             </div>
           </div>
@@ -311,9 +397,9 @@ export default function DocumentUploadPage() {
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="font-bold text-xs text-[var(--gw-text)]">3. ความเป็นส่วนตัว</h4>
+              <h4 className="font-bold text-xs text-[var(--gw-text)]">3. บันทึกส่วนตัวปลอดภัย</h4>
               <p className="text-[11px] text-[var(--gw-text-muted)] mt-1 leading-relaxed">
-                ข้อมูลจำลองการทำงานภายในเบราว์เซอร์ ปลอดภัยและรวดเร็ว
+                แยกข้อมูลเอกสารและแผนผังตามบัญชีผู้ใช้ของคุณบน Cloud Firestore
               </p>
             </div>
           </div>

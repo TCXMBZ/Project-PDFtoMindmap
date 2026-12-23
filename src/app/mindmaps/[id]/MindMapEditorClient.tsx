@@ -26,6 +26,8 @@ import ExportModal from '@/components/mindmap/ExportModal';
 import ShareModal from '@/components/mindmap/ShareModal';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { initialMindMapData } from '@/data/mockMindMaps';
+import { useAuth } from '@/hooks/useAuth';
+import { getMindMapById } from '@/lib/firestore';
 
 interface MindMapEditorClientProps {
   id: string;
@@ -70,6 +72,7 @@ const cloneSnapshot = (nodes: Node[], edges: Edge[]): HistorySnapshot => ({
 });
 
 export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
+  const { user, loading: authLoading } = useAuth();
   const mapData = initialMindMapData[id] || initialMindMapData['mm-1'];
 
   // State
@@ -77,6 +80,24 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState(mapData.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(mapData.edges);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>('root');
+
+  useEffect(() => {
+    if (initialMindMapData[id] || authLoading || !user) return;
+    let active = true;
+    getMindMapById(id, user.uid)
+      .then((remote) => {
+        if (!active || !remote) return;
+        setTitle(remote.title);
+        if (remote.nodes.length > 0) setNodes(remote.nodes);
+        if (remote.edges.length > 0) setEdges(remote.edges);
+      })
+      .catch((err) => {
+        console.warn('[MindMapEditor] Failed to load mind map from Firestore:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, user, authLoading, setNodes, setEdges]);
 
   // Undo / Redo history
   const [history, setHistory] = useState<HistoryState>({ past: [], future: [] });

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -27,6 +27,10 @@ export default function RecentDocumentsTable({
   const router = useRouter();
   const [docList, setDocList] = useState(documents);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+
+  useEffect(() => {
+    setDocList(documents);
+  }, [documents]);
 
   const getFileIcon = (type: string) => {
     switch (type) {

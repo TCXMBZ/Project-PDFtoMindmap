@@ -1,14 +1,27 @@
 import {
+  addDoc,
   collection,
+  deleteDoc,
   doc,
   getDoc,
-  setDoc,
+  getDocs,
+  query,
   serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
   type FieldValue,
   type Timestamp,
 } from 'firebase/firestore';
+import {
+  deleteObject,
+  ref as storageRef,
+  uploadBytes,
+} from 'firebase/storage';
 import type { User } from 'firebase/auth';
-import { db } from './firebase';
+import type { Edge, Node } from '@xyflow/react';
+import { db, storage } from './firebase';
+import type { DocumentItem, FileType, MindMapItem } from '@/types';
 
 export const COLLECTIONS = {
   USERS: 'users',
@@ -32,7 +45,7 @@ export interface FirestoreDocumentRecord {
   id?: string;
   userId: string;
   name: string;
-  fileType: 'pdf' | 'docx' | 'txt';
+  fileType: FileType;
   fileSize: string;
   storagePath?: string;
   status: 'ready' | 'processing' | 'error';
@@ -41,6 +54,8 @@ export interface FirestoreDocumentRecord {
   topics?: string[];
   keywords?: string[];
   summary?: string[];
+  extractedText?: string;
+  mindmapId?: string;
   createdAt?: Timestamp | FieldValue;
   updatedAt?: Timestamp | FieldValue;
 }
@@ -49,11 +64,13 @@ export interface FirestoreMindMapRecord {
   id?: string;
   userId: string;
   documentId?: string;
+  documentName?: string;
   title: string;
   nodes: unknown[];
   edges: unknown[];
   nodeCount: number;
   coverColor?: string;
+  previewNodes?: string[];
   createdAt?: Timestamp | FieldValue;
   updatedAt?: Timestamp | FieldValue;
 }
@@ -90,6 +107,59 @@ export function getCollectionRef(name: (typeof COLLECTIONS)[keyof typeof COLLECT
     throw new Error('Firebase Firestore is not configured.');
   }
   return collection(db, name);
+}
+
+const THAI_SHORT_MONTHS = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
+
+function formatTimestampThai(value: unknown): string {
+  let date: Date | null = null;
+  if (value && typeof value === 'object' && 'toDate' in value && typeof (value as Timestamp).toDate === 'function') {
+    date = (value as Timestamp).toDate();
+  } else if (value instanceof Date) {
+    date = value;
+  }
+  if (!date) return 'เมื่อสักครู่';
+  return `${date.getDate()} ${THAI_SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function getTimestampMillis(value: unknown): number {
+  if (value && typeof value === 'object' && 'toMillis' in value && typeof (value as Timestamp).toMillis === 'function') {
+    return (value as Timestamp).toMillis();
+  }
+  return 0;
+}
+
+function mapDocSnapToItem(id: string, data: Record<string, unknown>): DocumentItem {
+  return {
+    id,
+    userId: typeof data.userId === 'string' ? data.userId : undefined,
+    name: typeof data.name === 'string' ? data.name : 'Untitled Document',
+    fileType: (data.fileType === 'docx' || data.fileType === 'txt' ? data.fileType : 'pdf') as FileType,
+    fileSize: typeof data.fileSize === 'string' ? data.fileSize : '-',
+    uploadDate: formatTimestampThai(data.createdAt ?? data.updatedAt),
+    status: (data.status === 'processing' || data.status === 'error' ? data.status : 'ready'),
+    pageCount: typeof data.pageCount === 'number' ? data.pageCount : 1,
+    storagePath: typeof data.storagePath === 'string' ? data.storagePath : undefined,
+    extractedText: typeof data.extractedText === 'string' ? data.extractedText : undefined,
+    mindmapId: typeof data.mindmapId === 'string' ? data.mindmapId : undefined,
+    overview: typeof data.overview === 'string' ? data.overview : undefined,
+    topics: Array.isArray(data.topics) ? (data.topics as string[]) : [],
+    keywords: Array.isArray(data.keywords) ? (data.keywords as string[]) : [],
+    summary: Array.isArray(data.summary) ? (data.summary as string[]) : [],
+  };
 }
 
 /**
@@ -134,5 +204,201 @@ export async function upsertUserDocument(
     }
   } catch (err) {
     console.warn('[Firestore] Failed to sync user profile:', err);
+  }
+}
+
+export interface CreateDocumentAndMindMapInput {
+  userId: string;
+  file?: File;
+  name: string;
+  fileType: FileType;
+  fileSize: string;
+  pageCount: number;
+  extractedText: string;
+  overview: string;
+  topics: string[];
+  keywords: string[];
+  summary: string[];
+  mindmap: {
+    title: string;
+    nodes: Node[];
+    edges: Edge[];
+  };
+}
+
+/**
+ * Upload raw file to Firebase Storage (best-effort; never blocks Firestore save)
+ * then save Document + AI-generated Mind Map linked to the user's uid.
+ */
+export async function createDocumentAndMindMap(
+  input: CreateDocumentAndMindMapInput
+): Promise<{ documentId: string; mindmapId: string; storagePath?: string }> {
+  if (!db) {
+    throw new Error('ระบบฐานข้อมูล Firestore ยังไม่ได้เชื่อมต่อ');
+  }
+
+  let storagePath: string | undefined;
+  if (storage && input.file) {
+    try {
+      const safeName = input.name.replace(/[^\w.\-ก-๙]+/g, '_');
+      const path = `documents/${input.userId}/${Date.now()}_${safeName}`;
+      const fileRef = storageRef(storage, path);
+      await uploadBytes(fileRef, input.file, {
+        contentType: input.file.type || 'application/octet-stream',
+      });
+      storagePath = path;
+    } catch (storageErr) {
+      console.warn('[Storage] Upload skipped (Storage unavailable or permission denied):', storageErr);
+    }
+  }
+
+  const docPayload: FirestoreDocumentRecord = {
+    userId: input.userId,
+    name: input.name,
+    fileType: input.fileType,
+    fileSize: input.fileSize,
+    status: 'ready',
+    pageCount: input.pageCount,
+    overview: input.overview,
+    topics: input.topics,
+    keywords: input.keywords,
+    summary: input.summary,
+    extractedText: input.extractedText,
+    ...(storagePath ? { storagePath } : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const docRef = await addDoc(collection(db, COLLECTIONS.DOCUMENTS), docPayload);
+
+  const previewNodes = input.mindmap.nodes
+    .slice(0, 4)
+    .map((n) => String((n.data as { label?: string })?.label || ''))
+    .filter(Boolean);
+
+  const mindmapPayload: FirestoreMindMapRecord = {
+    userId: input.userId,
+    documentId: docRef.id,
+    documentName: input.name,
+    title: input.mindmap.title || input.name,
+    nodes: input.mindmap.nodes,
+    edges: input.mindmap.edges,
+    nodeCount: input.mindmap.nodes.length,
+    coverColor: '#0f766e',
+    previewNodes,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const mindmapRef = await addDoc(collection(db, COLLECTIONS.MINDMAPS), mindmapPayload);
+
+  await updateDoc(docRef, {
+    mindmapId: mindmapRef.id,
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    documentId: docRef.id,
+    mindmapId: mindmapRef.id,
+    storagePath,
+  };
+}
+
+export async function getUserDocuments(uid: string): Promise<DocumentItem[]> {
+  if (!db || !uid) return [];
+  const q = query(collection(db, COLLECTIONS.DOCUMENTS), where('userId', '==', uid));
+  const snapshot = await getDocs(q);
+  const rows = snapshot.docs.map((d) => ({
+    item: mapDocSnapToItem(d.id, d.data() as Record<string, unknown>),
+    ts: getTimestampMillis((d.data() as Record<string, unknown>).createdAt),
+  }));
+  rows.sort((a, b) => b.ts - a.ts);
+  return rows.map((r) => r.item);
+}
+
+export async function getDocumentById(docId: string, uid: string): Promise<DocumentItem | null> {
+  if (!db || !docId || !uid) return null;
+  const snap = await getDoc(doc(db, COLLECTIONS.DOCUMENTS, docId));
+  if (!snap.exists()) return null;
+  const data = snap.data() as Record<string, unknown>;
+  if (data.userId !== uid) return null;
+  return mapDocSnapToItem(snap.id, data);
+}
+
+export async function getUserMindMaps(uid: string): Promise<MindMapItem[]> {
+  if (!db || !uid) return [];
+  const q = query(collection(db, COLLECTIONS.MINDMAPS), where('userId', '==', uid));
+  const snapshot = await getDocs(q);
+  const rows = snapshot.docs.map((d) => {
+    const data = d.data() as Record<string, unknown>;
+    const rawNodes = Array.isArray(data.nodes) ? (data.nodes as Node[]) : [];
+    const previewNodes = Array.isArray(data.previewNodes)
+      ? (data.previewNodes as string[])
+      : rawNodes
+          .slice(0, 4)
+          .map((n) => String((n.data as { label?: string })?.label || ''))
+          .filter(Boolean);
+
+    return {
+      item: {
+        id: d.id,
+        title: typeof data.title === 'string' ? data.title : 'Untitled Mind Map',
+        documentId: typeof data.documentId === 'string' ? data.documentId : '',
+        documentName: typeof data.documentName === 'string' ? data.documentName : '',
+        nodeCount: typeof data.nodeCount === 'number' ? data.nodeCount : rawNodes.length,
+        lastModified: formatTimestampThai(data.updatedAt ?? data.createdAt),
+        coverColor: typeof data.coverColor === 'string' ? data.coverColor : '#0f766e',
+        previewNodes,
+      } satisfies MindMapItem,
+      ts: getTimestampMillis(data.updatedAt ?? data.createdAt),
+    };
+  });
+  rows.sort((a, b) => b.ts - a.ts);
+  return rows.map((r) => r.item);
+}
+
+export async function getMindMapById(
+  mindmapId: string,
+  uid: string
+): Promise<{ id: string; title: string; documentId?: string; nodes: Node[]; edges: Edge[] } | null> {
+  if (!db || !mindmapId || !uid) return null;
+  const snap = await getDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId));
+  if (!snap.exists()) return null;
+  const data = snap.data() as Record<string, unknown>;
+  if (data.userId !== uid) return null;
+  return {
+    id: snap.id,
+    title: typeof data.title === 'string' ? data.title : 'Untitled Mind Map',
+    documentId: typeof data.documentId === 'string' ? data.documentId : undefined,
+    nodes: Array.isArray(data.nodes) ? (data.nodes as Node[]) : [],
+    edges: Array.isArray(data.edges) ? (data.edges as Edge[]) : [],
+  };
+}
+
+export async function deleteUserDocument(
+  docId: string,
+  storagePath?: string,
+  mindmapId?: string
+): Promise<void> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+
+  await deleteDoc(doc(db, COLLECTIONS.DOCUMENTS, docId));
+
+  if (mindmapId) {
+    try {
+      await deleteDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId));
+    } catch (err) {
+      console.warn('[Firestore] Failed to delete linked mindmap:', err);
+    }
+  }
+
+  if (storage && storagePath) {
+    try {
+      await deleteObject(storageRef(storage, storagePath));
+    } catch (err) {
+      console.warn('[Storage] Failed to delete file object:', err);
+    }
   }
 }

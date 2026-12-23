@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -14,10 +14,13 @@ import {
   File,
   Clock,
   Sparkles,
-  Trash2
+  Trash2,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
-import { mockDocuments } from '@/data/mockDocuments';
+import { useAuth } from '@/hooks/useAuth';
+import { getUserDocuments, deleteUserDocument } from '@/lib/firestore';
 import { DocumentItem, FileType } from '@/types';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 
@@ -68,12 +71,44 @@ function parseDocumentDate(dateStr: string): number {
 
 export default function DocumentsPage() {
   const router = useRouter();
-  const [documents, setDocuments] = useState<DocumentItem[]>(mockDocuments);
+  const { user, loading: authLoading } = useAuth();
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [isLoadingDocs, setIsLoadingDocs] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'date' | 'name' | 'size'>('date');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DocumentItem | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (authLoading) return;
+      if (!user) {
+        if (active) {
+          setDocuments([]);
+          setIsLoadingDocs(false);
+        }
+        return;
+      }
+      setIsLoadingDocs(true);
+      setLoadError('');
+      try {
+        const docs = await getUserDocuments(user.uid);
+        if (active) setDocuments(docs);
+      } catch (err) {
+        console.error('[DocumentsPage] Failed to load documents:', err);
+        if (active) setLoadError('ไม่สามารถโหลดรายการเอกสารจากฐานข้อมูลได้');
+      } finally {
+        if (active) setIsLoadingDocs(false);
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, [user, authLoading]);
 
   // Filter & Sort
   const filteredDocuments = useMemo(() => {
@@ -93,13 +128,23 @@ export default function DocumentsPage() {
   }, [documents, searchQuery, selectedType, sortBy]);
 
   const handleDelete = (id: string, name: string) => {
-    setPendingDelete({ id, name });
+    const found = documents.find((d) => d.id === id);
+    if (found) setPendingDelete(found);
+    else setPendingDelete({ id, name, fileType: 'pdf', fileSize: '', uploadDate: '', status: 'ready', pageCount: 1 });
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!pendingDelete) return;
-    setDocuments((prev) => prev.filter((d) => d.id !== pendingDelete.id));
+    const target = pendingDelete;
     setPendingDelete(null);
+    setDocuments((prev) => prev.filter((d) => d.id !== target.id));
+    try {
+      await deleteUserDocument(target.id, target.storagePath, target.mindmapId);
+    } catch (err) {
+      console.error('[DocumentsPage] Failed to delete document:', err);
+      setDocuments((prev) => [target, ...prev]);
+      setLoadError('เกิดข้อผิดพลาดในการลบเอกสาร กรุณาลองใหม่อีกครั้ง');
+    }
   };
 
   const getFileIcon = (type: FileType) => {
@@ -236,8 +281,21 @@ export default function DocumentsPage() {
           </div>
         </div>
 
+        {/* Load Error */}
+        {loadError && (
+          <div className="gw-panel rounded-2xl p-4 border border-rose-500/30 bg-rose-500/10 flex items-center gap-2.5 text-xs text-rose-500">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        )}
+
         {/* Documents Content */}
-        {filteredDocuments.length === 0 ? (
+        {isLoadingDocs ? (
+          <div className="gw-panel rounded-2xl p-12 text-center">
+            <Loader2 className="w-8 h-8 text-[var(--gw-accent)] animate-spin mx-auto mb-3" />
+            <p className="text-xs font-medium text-[var(--gw-text-muted)]">กำลังโหลดรายการเอกสารของคุณ...</p>
+          </div>
+        ) : filteredDocuments.length === 0 ? (
           /* Empty State */
           <div className="gw-panel gw-reveal rounded-2xl p-12 text-center">
             <div className="w-16 h-16 rounded-2xl gw-badge flex items-center justify-center mx-auto mb-4">

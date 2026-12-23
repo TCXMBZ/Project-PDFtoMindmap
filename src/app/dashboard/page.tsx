@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   Plus,
@@ -19,17 +19,73 @@ import StatCard from '@/components/dashboard/StatCard';
 import ActivityChart from '@/components/dashboard/ActivityChart';
 import RecentDocumentsTable from '@/components/dashboard/RecentDocumentsTable';
 import RecentMindMapsGrid from '@/components/dashboard/RecentMindMapsGrid';
-import { mockDocuments } from '@/data/mockDocuments';
-import { mockMindMapsList } from '@/data/mockMindMaps';
 import { mockUser } from '@/data/mockUser';
 import { useAuth } from '@/hooks/useAuth';
+import {
+  getUserDocuments,
+  getUserMindMaps,
+  deleteUserDocument,
+} from '@/lib/firestore';
+import type { DocumentItem, MindMapItem } from '@/types';
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [mindmaps, setMindmaps] = useState<MindMapItem[]>([]);
+
   const displayName =
     user?.displayName?.trim() ||
     (user?.email ? user.email.split('@')[0] : mockUser.name);
   const firstName = displayName.split(' ')[0];
+
+  useEffect(() => {
+    let active = true;
+    async function loadDashboardData() {
+      if (authLoading) return;
+      if (!user) {
+        if (active) {
+          setDocuments([]);
+          setMindmaps([]);
+        }
+        return;
+      }
+      try {
+        const [docs, maps] = await Promise.all([
+          getUserDocuments(user.uid),
+          getUserMindMaps(user.uid),
+        ]);
+        if (active) {
+          setDocuments(docs);
+          setMindmaps(maps);
+        }
+      } catch (err) {
+        console.error('[DashboardPage] Failed to load Firestore data:', err);
+      }
+    }
+    loadDashboardData();
+    return () => {
+      active = false;
+    };
+  }, [user, authLoading]);
+
+  const handleDeleteDocument = async (docId: string) => {
+    const target = documents.find((d) => d.id === docId);
+    setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    if (target?.mindmapId) {
+      setMindmaps((prev) => prev.filter((m) => m.id !== target.mindmapId));
+    }
+    try {
+      await deleteUserDocument(docId, target?.storagePath, target?.mindmapId);
+    } catch (err) {
+      console.error('[DashboardPage] Failed to delete document:', err);
+      if (target) {
+        setDocuments((prev) => [target, ...prev]);
+      }
+    }
+  };
+
+  const totalSummaries = documents.filter((d) => Boolean(d.overview)).length;
+  const primaryMindMapHref = mindmaps[0]?.id ? `/mindmaps/${mindmaps[0].id}` : '/documents/upload';
 
   return (
     <AppLayout>
@@ -63,7 +119,7 @@ export default function DashboardPage() {
               อัปโหลดเอกสาร
             </Link>
             <Link
-              href="/mindmaps/mm-1"
+              href={primaryMindMapHref}
               className="cursor-pointer gw-button-primary px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2"
             >
               <Plus className="w-4 h-4" />
@@ -100,18 +156,18 @@ export default function DashboardPage() {
                 <div className="rounded-xl p-3 bg-[rgba(var(--gw-surface-rgb),0.48)] border border-[var(--gw-border)]">
                   <p className="text-[11px] text-[var(--gw-text-muted)]">เอกสาร</p>
                   <p className="text-lg font-bold text-[var(--gw-text)] mt-0.5">
-                    {mockDocuments.length}
+                    {documents.length}
                   </p>
                 </div>
                 <div className="rounded-xl p-3 bg-[rgba(var(--gw-surface-rgb),0.48)] border border-[var(--gw-border)]">
                   <p className="text-[11px] text-[var(--gw-text-muted)]">Mind Maps</p>
                   <p className="text-lg font-bold text-[var(--gw-text)] mt-0.5">
-                    {mockMindMapsList.length}
+                    {mindmaps.length}
                   </p>
                 </div>
                 <div className="rounded-xl p-3 bg-[rgba(var(--gw-surface-rgb),0.48)] border border-[var(--gw-border)]">
                   <p className="text-[11px] text-[var(--gw-text-muted)]">AI สรุป</p>
-                  <p className="text-lg font-bold text-[var(--gw-text)] mt-0.5">28</p>
+                  <p className="text-lg font-bold text-[var(--gw-text)] mt-0.5">{totalSummaries}</p>
                 </div>
               </div>
 
@@ -180,24 +236,24 @@ export default function DashboardPage() {
         <div className="gw-reveal grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="Total Documents"
-            value={`${mockDocuments.length} ไฟล์`}
-            change="+2 สัปดาห์นี้"
+            value={`${documents.length} ไฟล์`}
+            change="ข้อมูลจาก Firestore"
             icon={FileText}
             iconBg="bg-sky-500/12"
             iconColor="text-sky-500"
           />
           <StatCard
             title="Total Mind Maps"
-            value={`${mockMindMapsList.length} แผนผัง`}
-            change="+1 เมื่อวาน"
+            value={`${mindmaps.length} แผนผัง`}
+            change="สร้างด้วย Gemini AI"
             icon={GitFork}
             iconBg="bg-[var(--gw-accent-soft)]"
             iconColor="text-[var(--gw-accent)]"
           />
           <StatCard
             title="AI Summaries"
-            value="28 สรุป"
-            change="98.4% แม่นยำ"
+            value={`${totalSummaries} สรุป`}
+            change="พร้อมเปิดดูทันที"
             icon={Sparkles}
             iconBg="bg-amber-500/12"
             iconColor="text-amber-500"
@@ -215,10 +271,13 @@ export default function DashboardPage() {
         {/* Lower Asymmetric Grid (1.3fr 1fr) */}
         <div className="grid grid-cols-1 xl:grid-cols-[1.3fr_1fr] gap-5 items-stretch">
           <div className="gw-reveal h-full">
-            <RecentDocumentsTable documents={mockDocuments} />
+            <RecentDocumentsTable
+              documents={documents}
+              onDelete={handleDeleteDocument}
+            />
           </div>
           <div className="gw-reveal h-full">
-            <RecentMindMapsGrid mindmaps={mockMindMapsList} compact />
+            <RecentMindMapsGrid mindmaps={mindmaps} compact />
           </div>
         </div>
       </div>

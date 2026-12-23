@@ -3,12 +3,16 @@ export type ProcessingStatus = 'ready' | 'processing' | 'error';
 
 export interface DocumentItem {
   id: string;
+  userId?: string;
   name: string;
   fileType: FileType;
   fileSize: string;
   uploadDate: string;
   status: ProcessingStatus;
   pageCount: number;
+  storagePath?: string;
+  extractedText?: string;
+  mindmapId?: string;
   overview?: string;
   topics?: string[];
   keywords?: string[];
