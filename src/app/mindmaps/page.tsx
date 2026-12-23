@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
-import Link from 'next/link';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   GitFork,
@@ -10,32 +9,99 @@ import {
   Clock,
   ArrowRight,
   Trash2,
-  FolderOpen
+  FolderOpen,
+  Loader2,
+  Upload,
 } from 'lucide-react';
+import Link from 'next/link';
 import AppLayout from '@/components/layout/AppLayout';
-import { mockMindMapsList } from '@/data/mockMindMaps';
-import { MindMapItem } from '@/types';
+import type { MindMapItem } from '@/types';
 import ConfirmModal from '@/components/ui/ConfirmModal';
+import { useAuth } from '@/hooks/useAuth';
+import {
+  createBlankMindMap,
+  deleteUserMindMap,
+  getUserMindMaps,
+} from '@/lib/firestore';
 
 export default function MindMapsListPage() {
   const router = useRouter();
-  const [mindmaps, setMindmaps] = useState<MindMapItem[]>(mockMindMapsList);
+  const { user, loading: authLoading } = useAuth();
+  const [mindmaps, setMindmaps] = useState<MindMapItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isCreating, setIsCreating] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const filtered = mindmaps.filter((m) =>
-    m.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    m.documentName.toLowerCase().includes(searchQuery.toLowerCase())
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (authLoading) return;
+      if (!user) {
+        if (active) {
+          setMindmaps([]);
+          setIsLoading(false);
+        }
+        return;
+      }
+      setIsLoading(true);
+      setErrorMsg('');
+      try {
+        const items = await getUserMindMaps(user.uid);
+        if (active) setMindmaps(items);
+      } catch (err) {
+        console.error('[MindMapsListPage] Failed to load mind maps:', err);
+        if (active) setErrorMsg('ไม่สามารถโหลดรายการแผนผังความคิดได้ กรุณาลองใหม่อีกครั้ง');
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, [user, authLoading]);
+
+  const filtered = mindmaps.filter(
+    (m) =>
+      m.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.documentName.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const handleCreateBlank = async () => {
+    if (!user || isCreating) return;
+    setIsCreating(true);
+    setErrorMsg('');
+    try {
+      const newId = await createBlankMindMap(user.uid, 'แผนผังความคิดใหม่');
+      router.push(`/mindmaps/${newId}`);
+    } catch (err) {
+      console.error('[MindMapsListPage] Failed to create blank mind map:', err);
+      setErrorMsg('ไม่สามารถสร้างแผนผังความคิดใหม่ได้ กรุณาลองใหม่อีกครั้ง');
+      setIsCreating(false);
+    }
+  };
 
   const handleDelete = (id: string, title: string) => {
     setPendingDelete({ id, title });
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!pendingDelete) return;
+    const target = mindmaps.find((m) => m.id === pendingDelete.id);
     setMindmaps((prev) => prev.filter((m) => m.id !== pendingDelete.id));
     setPendingDelete(null);
+
+    try {
+      await deleteUserMindMap(target?.id || pendingDelete.id);
+    } catch (err) {
+      console.error('[MindMapsListPage] Failed to delete mind map:', err);
+      setErrorMsg('ไม่สามารถลบแผนผังความคิดได้ กรุณาลองใหม่อีกครั้ง');
+      if (target) {
+        setMindmaps((prev) => [target, ...prev]);
+      }
+    }
   };
 
   return (
@@ -48,18 +114,35 @@ export default function MindMapsListPage() {
               My Mind Maps
             </h1>
             <p className="text-sm text-[var(--gw-text-muted)] mt-1">
-              แผนผังความคิดทั้งหมดที่คุณสร้างหรือ AI สร้างขึ้นอัตโนมัติจากเอกสาร
+              แผนผังความคิดทั้งหมดที่คุณสร้างหรือ AI สร้างขึ้นอัตโนมัติจากเอกสาร (Cloud Firestore)
             </p>
           </div>
 
-          <Link
-            href="/mindmaps/mm-1"
-            className="gw-button-primary px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm self-start sm:self-auto cursor-pointer"
+          <button
+            type="button"
+            onClick={handleCreateBlank}
+            disabled={isCreating || !user}
+            className="gw-button-primary px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm self-start sm:self-auto cursor-pointer disabled:opacity-60"
           >
-            <Plus className="w-4 h-4" />
-            New Mind Map
-          </Link>
+            {isCreating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                กำลังสร้าง...
+              </>
+            ) : (
+              <>
+                <Plus className="w-4 h-4" />
+                New Mind Map
+              </>
+            )}
+          </button>
         </div>
+
+        {errorMsg && (
+          <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs font-medium text-rose-500">
+            {errorMsg}
+          </div>
+        )}
 
         {/* Search */}
         <div className="gw-panel gw-reveal p-4 rounded-2xl flex items-center justify-between gap-4">
@@ -78,14 +161,49 @@ export default function MindMapsListPage() {
           </span>
         </div>
 
-        {/* Cards Grid */}
-        {filtered.length === 0 ? (
-          <div className="gw-panel gw-reveal rounded-2xl p-12 text-center">
-            <div className="w-16 h-16 rounded-2xl gw-badge flex items-center justify-center mx-auto mb-4">
+        {/* Loading / Empty / Cards Grid */}
+        {isLoading ? (
+          <div className="gw-panel rounded-2xl p-12 flex flex-col items-center justify-center gap-3 text-center">
+            <Loader2 className="w-7 h-7 animate-spin text-[var(--gw-accent)]" />
+            <p className="text-xs font-medium text-[var(--gw-text-muted)]">
+              กำลังโหลดแผนผังความคิดของคุณ...
+            </p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="gw-panel gw-reveal rounded-2xl p-12 text-center space-y-4">
+            <div className="w-16 h-16 rounded-2xl gw-badge flex items-center justify-center mx-auto">
               <GitFork className="w-8 h-8" />
             </div>
-            <h3 className="text-lg font-bold text-[var(--gw-text)]">ไม่พบแผนผังความคิด</h3>
-            <p className="text-xs text-[var(--gw-text-muted)] mt-1">ลองเปลี่ยนคำค้นหา หรือสร้าง Mind Map ใหม่</p>
+            <div>
+              <h3 className="text-lg font-bold text-[var(--gw-text)]">
+                {mindmaps.length === 0 ? 'ยังไม่มีแผนผังความคิด' : 'ไม่พบแผนผังที่ค้นหา'}
+              </h3>
+              <p className="text-xs text-[var(--gw-text-muted)] mt-1">
+                {mindmaps.length === 0
+                  ? 'สร้างแผนผังเปล่าใหม่ หรืออัปโหลดเอกสารเพื่อให้ Gemini AI สรุปและสร้างให้อัตโนมัติ'
+                  : 'ลองเปลี่ยนคำค้นหา หรือสร้าง Mind Map ใหม่'}
+              </p>
+            </div>
+            {mindmaps.length === 0 && (
+              <div className="flex items-center justify-center gap-3 flex-wrap pt-1">
+                <Link
+                  href="/documents/upload"
+                  className="gw-button px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2"
+                >
+                  <Upload className="w-4 h-4 text-[var(--gw-accent)]" />
+                  อัปโหลดเอกสารให้ AI สร้าง
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleCreateBlank}
+                  disabled={isCreating || !user}
+                  className="gw-button-primary px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <Plus className="w-4 h-4" />
+                  สร้าง Mind Map เปล่า
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -106,26 +224,28 @@ export default function MindMapsListPage() {
                     </span>
                   </div>
 
-                  <h3 className="font-bold text-base text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] transition-colors">
+                  <h3 className="font-bold text-base text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] transition-colors line-clamp-2">
                     {item.title}
                   </h3>
                   <p className="text-xs text-[var(--gw-text-muted)] mt-1 flex items-center gap-1 truncate">
                     <FolderOpen className="w-3.5 h-3.5 text-[var(--gw-text-muted)] shrink-0" />
-                    {item.documentName}
+                    {item.documentName || 'สร้างเองบนแคนวาส'}
                   </p>
 
                   {/* Node Preview Pills */}
-                  <div className="mt-4 pt-3 border-t gw-divider flex flex-wrap gap-1.5">
-                    {item.previewNodes.map((n, i) => (
-                      <span
-                        key={i}
-                        className="text-[11px] font-medium px-2.5 py-1 rounded-lg border gw-divider text-[var(--gw-text-muted)]"
-                        style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
-                      >
-                        • {n}
-                      </span>
-                    ))}
-                  </div>
+                  {item.previewNodes.length > 0 && (
+                    <div className="mt-4 pt-3 border-t gw-divider flex flex-wrap gap-1.5">
+                      {item.previewNodes.map((n, i) => (
+                        <span
+                          key={i}
+                          className="text-[11px] font-medium px-2.5 py-1 rounded-lg border gw-divider text-[var(--gw-text-muted)] max-w-full truncate"
+                          style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
+                        >
+                          • {n}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-6 pt-4 border-t gw-divider flex items-center justify-between">

@@ -41,13 +41,31 @@ export default function RecentMindMapsGrid({
         </Link>
       </div>
 
-      <div
-        className={`grid gap-3.5 flex-1 ${
-          compact
-            ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-1'
-            : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
-        }`}
-      >
+      {mindmaps.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 rounded-2xl border border-dashed border-[var(--gw-border-strong)] gap-2.5">
+          <div className="w-11 h-11 rounded-xl gw-badge flex items-center justify-center">
+            <GitFork className="w-5 h-5" />
+          </div>
+          <p className="text-xs font-bold text-[var(--gw-text)]">ยังไม่มีแผนผังความคิด</p>
+          <p className="text-[11px] text-[var(--gw-text-muted)] max-w-[220px]">
+            อัปโหลดเอกสารเพื่อให้ AI สรุปเป็น Mind Map หรือกดสร้างแผนผังใหม่ได้เลย
+          </p>
+          <Link
+            href="/mindmaps"
+            className="gw-button mt-1 px-3.5 py-2 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5"
+          >
+            ไปที่คลัง Mind Maps
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      ) : (
+        <div
+          className={`grid gap-3.5 flex-1 ${
+            compact
+              ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-1'
+              : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
+          }`}
+        >
         {(compact ? mindmaps.slice(0, 3) : mindmaps).map((item) => {
           const progress = getProgressPercent(item.nodeCount);
           return (
@@ -121,7 +139,8 @@ export default function RecentMindMapsGrid({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,14 +4,24 @@ import React, { memo } from 'react';
 import { Handle, Position, NodeProps, type Node } from '@xyflow/react';
 import { Database, FolderTree, FileText, Plus } from 'lucide-react';
 
-export type CustomNodeType = Node<{
-  label: string;
-  description?: string;
-  level: 'root' | 'branch' | 'subtopic';
-  color?: string;
-  fontSize?: string;
-  onAddChild?: (nodeId: string) => void;
-}, 'custom'>;
+export type CustomNodeType = Node<
+  {
+    label: string;
+    description?: string;
+    level: 'root' | 'branch' | 'subtopic';
+    color?: string;
+    fontSize?: string;
+    onAddChild?: (nodeId: string) => void;
+  },
+  'custom'
+>;
+
+const HANDLE_SIDES: Array<{ id: 'left' | 'right' | 'top' | 'bottom'; position: Position }> = [
+  { id: 'left', position: Position.Left },
+  { id: 'right', position: Position.Right },
+  { id: 'top', position: Position.Top },
+  { id: 'bottom', position: Position.Bottom },
+];
 
 function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) {
   const isRoot = data.level === 'root';
@@ -44,32 +54,33 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
 
   return (
     <div
-      className={`relative px-4 py-3 rounded-2xl min-w-[160px] max-w-[260px] transition-[box-shadow,border-color,background-color,transform] duration-200 cursor-grab active:cursor-grabbing ${nodeClass} ${
-        selected ? 'ring-4 ring-[var(--gw-accent)]/55 shadow-2xl scale-105' : ''
+      className={`group/node relative z-10 px-4 py-3 rounded-2xl min-w-[160px] max-w-[260px] transition-[box-shadow,border-color,background-color,transform] duration-200 cursor-grab active:cursor-grabbing ${nodeClass} ${
+        selected ? 'ring-4 ring-[var(--gw-accent)]/55 shadow-2xl scale-[1.03]' : ''
       }`}
       style={{
         backgroundColor: !isSubtopic && hasCustomColor ? data.color : undefined,
-        borderColor: isSubtopic && hasCustomColor ? data.color : undefined
+        borderColor: isSubtopic && hasCustomColor ? data.color : undefined,
       }}
     >
-      {!isRoot && (
+      {/* 4-direction handles (compatible with ConnectionMode.Loose) */}
+      {HANDLE_SIDES.map(({ id: handleId, position }) => (
         <Handle
-          type="target"
-          position={Position.Left}
-          className="!w-3.5 !h-3.5 !bg-[var(--gw-accent)] !border-2 !border-[var(--gw-bg)] rounded-full touch-none transition-[transform,box-shadow] duration-150 hover:scale-125 hover:ring-4 hover:ring-[var(--gw-accent)]/35"
+          key={handleId}
+          id={handleId}
+          type="source"
+          position={position}
+          className={`!w-3 !h-3 !bg-[var(--gw-accent)] !border-2 !border-[var(--gw-bg)] rounded-full touch-none transition-[opacity,transform,box-shadow] duration-150 hover:!opacity-100 hover:scale-125 hover:ring-4 hover:ring-[var(--gw-accent)]/35 ${
+            selected ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-90'
+          }`}
         />
-      )}
+      ))}
 
-      <div className="flex items-start gap-2.5">
-        <div className="mt-0.5 shrink-0">
-          {badgeIcon}
-        </div>
+      <div className="relative z-10 flex items-start gap-2.5">
+        <div className="mt-0.5 shrink-0">{badgeIcon}</div>
         <div className="flex-1 min-w-0">
           <p
-            className={`font-bold leading-snug truncate ${
-              isRoot || (isBranch && hasCustomColor)
-                ? 'text-white'
-                : 'text-[var(--gw-text)]'
+            className={`font-bold leading-snug break-words ${
+              isRoot || (isBranch && hasCustomColor) ? 'text-white' : 'text-[var(--gw-text)]'
             } ${isRoot ? 'text-base' : isBranch ? 'text-sm' : 'text-xs'}`}
             style={{ fontSize: data.fontSize }}
           >
@@ -89,12 +100,6 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
         </div>
       </div>
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!w-3.5 !h-3.5 !bg-[var(--gw-accent)] !border-2 !border-[var(--gw-bg)] rounded-full touch-none transition-[transform,box-shadow] duration-150 hover:scale-125 hover:ring-4 hover:ring-[var(--gw-accent)]/35"
-      />
-
       {selected && (
         <button
           type="button"
@@ -104,7 +109,7 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
             e.stopPropagation();
             data.onAddChild?.(id);
           }}
-          className="nodrag nopan absolute -bottom-5 right-3 z-10 min-w-[36px] min-h-[36px] rounded-full bg-[var(--gw-accent)] hover:bg-[var(--gw-accent-hover)] text-white shadow-lg border-2 border-[var(--gw-bg)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+          className="nodrag nopan absolute -bottom-5 right-3 z-20 min-w-[32px] min-h-[32px] rounded-full bg-[var(--gw-accent)] hover:bg-[var(--gw-accent-hover)] text-white shadow-lg border-2 border-[var(--gw-bg)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
         </button>

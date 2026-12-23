@@ -5,6 +5,8 @@ import Link from 'next/link';
 import {
   ChevronLeft,
   CheckCircle2,
+  Loader2,
+  AlertCircle,
   Undo2,
   Redo2,
   ZoomIn,
@@ -17,9 +19,11 @@ import {
   Edit2,
   LayoutGrid,
   Sun,
-  Moon
+  Moon,
 } from 'lucide-react';
 import { useGlass } from '@/components/layout/GlassContext';
+
+export type SaveStatus = 'saved' | 'saving' | 'dirty' | 'error';
 
 interface MindMapToolbarProps {
   title: string;
@@ -32,7 +36,7 @@ interface MindMapToolbarProps {
   canUndo: boolean;
   canRedo: boolean;
   onSave: () => void;
-  isSaved: boolean;
+  saveStatus: SaveStatus;
   onOpenExport: () => void;
   onOpenShare: () => void;
   onAiGenerate: () => void;
@@ -51,12 +55,12 @@ export default function MindMapToolbar({
   canUndo,
   canRedo,
   onSave,
-  isSaved,
+  saveStatus,
   onOpenExport,
   onOpenShare,
   onAiGenerate,
   isAiGenerating,
-  onAutoLayout
+  onAutoLayout,
 }: MindMapToolbarProps) {
   const { theme, toggleTheme } = useGlass();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -69,6 +73,39 @@ export default function MindMapToolbar({
     } else {
       setCurrentTitle(title);
     }
+  };
+
+  const renderSaveBadge = () => {
+    if (saveStatus === 'saving') {
+      return (
+        <span className="gw-badge hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+          กำลังบันทึก...
+        </span>
+      );
+    }
+    if (saveStatus === 'error') {
+      return (
+        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-rose-500/15 text-rose-500 border border-rose-500/30">
+          <AlertCircle className="w-3 h-3 shrink-0" />
+          บันทึกไม่สำเร็จ
+        </span>
+      );
+    }
+    if (saveStatus === 'dirty') {
+      return (
+        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+          ยังไม่บันทึก
+        </span>
+      );
+    }
+    return (
+      <span className="gw-positive hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+        <CheckCircle2 className="w-3 h-3 shrink-0" />
+        บันทึกแล้ว
+      </span>
+    );
   };
 
   return (
@@ -110,11 +147,7 @@ export default function MindMapToolbar({
             </button>
           )}
 
-          {/* Save status badge */}
-          <span className="gw-positive hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
-            <CheckCircle2 className="w-3 h-3 shrink-0" />
-            {isSaved ? 'บันทึกแล้ว' : 'กำลังแก้ไข...'}
-          </span>
+          {renderSaveBadge()}
         </div>
       </div>
 
@@ -234,9 +267,14 @@ export default function MindMapToolbar({
         <button
           type="button"
           onClick={onSave}
-          className="gw-button-primary min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs cursor-pointer"
+          disabled={saveStatus === 'saving'}
+          className="gw-button-primary min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-60"
         >
-          <Save className="w-3.5 h-3.5" />
+          {saveStatus === 'saving' ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Save className="w-3.5 h-3.5" />
+          )}
           <span>Save</span>
         </button>
       </div>

@@ -142,6 +142,30 @@ function getTimestampMillis(value: unknown): number {
   return 0;
 }
 
+function sanitizeForFirestore<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined && typeof item !== 'function')
+      .map((item) => sanitizeForFirestore(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined || typeof v === 'function') continue;
+      out[k] = sanitizeForFirestore(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function buildPreviewNodes(nodes: Node[]): string[] {
+  return nodes
+    .slice(0, 4)
+    .map((n) => String((n.data as { label?: string })?.label || '').trim())
+    .filter(Boolean);
+}
+
 function mapDocSnapToItem(id: string, data: Record<string, unknown>): DocumentItem {
   return {
     id,
@@ -271,19 +295,18 @@ export async function createDocumentAndMindMap(
 
   const docRef = await addDoc(collection(db, COLLECTIONS.DOCUMENTS), docPayload);
 
-  const previewNodes = input.mindmap.nodes
-    .slice(0, 4)
-    .map((n) => String((n.data as { label?: string })?.label || ''))
-    .filter(Boolean);
+  const cleanNodes = sanitizeForFirestore(input.mindmap.nodes);
+  const cleanEdges = sanitizeForFirestore(input.mindmap.edges);
+  const previewNodes = buildPreviewNodes(cleanNodes);
 
   const mindmapPayload: FirestoreMindMapRecord = {
     userId: input.userId,
     documentId: docRef.id,
     documentName: input.name,
     title: input.mindmap.title || input.name,
-    nodes: input.mindmap.nodes,
-    edges: input.mindmap.edges,
-    nodeCount: input.mindmap.nodes.length,
+    nodes: cleanNodes,
+    edges: cleanEdges,
+    nodeCount: cleanNodes.length,
     coverColor: '#0f766e',
     previewNodes,
     createdAt: serverTimestamp(),
@@ -373,6 +396,121 @@ export async function getMindMapById(
     nodes: Array.isArray(data.nodes) ? (data.nodes as Node[]) : [],
     edges: Array.isArray(data.edges) ? (data.edges as Edge[]) : [],
   };
+}
+
+export async function createBlankMindMap(
+  uid: string,
+  title = 'แผนผังความคิดใหม่'
+): Promise<string> {
+  if (!db) {
+    throw new Error('ระบบฐานข้อมูล Firestore ยังไม่ได้เชื่อมต่อ');
+  }
+
+  const safeTitle = title.trim() || 'แผนผังความคิดใหม่';
+  const rootNode: Node = {
+    id: 'root',
+    type: 'custom',
+    position: { x: 420, y: 240 },
+    data: {
+      label: safeTitle,
+      description: 'คลิกที่ปุ่ม + หรือเมนูด้านซ้ายเพื่อเพิ่มหัวข้อหลัก',
+      level: 'root',
+      color: '#0f766e',
+      fontSize: '16px',
+    },
+  };
+
+  const payload: FirestoreMindMapRecord = {
+    userId: uid,
+    documentName: 'สร้างเองบนแคนวาส',
+    title: safeTitle,
+    nodes: [sanitizeForFirestore(rootNode)],
+    edges: [],
+    nodeCount: 1,
+    coverColor: '#0f766e',
+    previewNodes: [safeTitle],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const mindmapRef = await addDoc(collection(db, COLLECTIONS.MINDMAPS), payload);
+  return mindmapRef.id;
+}
+
+export interface UpdateMindMapInput {
+  title?: string;
+  nodes?: Node[];
+  edges?: Edge[];
+  nodeCount?: number;
+  coverColor?: string;
+}
+
+export async function updateMindMap(
+  mindmapId: string,
+  uid: string,
+  data: UpdateMindMapInput
+): Promise<void> {
+  if (!db) {
+    throw new Error('ระบบฐานข้อมูล Firestore ยังไม่ได้เชื่อมต่อ');
+  }
+  if (!mindmapId || !uid) {
+    throw new Error('ไม่พบข้อมูลแผนผังหรือผู้ใช้งาน');
+  }
+
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof data.title === 'string') {
+    payload.title = data.title.trim() || 'Untitled Mind Map';
+  }
+  if (Array.isArray(data.nodes)) {
+    const cleanNodes = sanitizeForFirestore(data.nodes).map((node) => {
+      const nodeData =
+        node.data && typeof node.data === 'object'
+          ? { ...(node.data as Record<string, unknown>) }
+          : {};
+      delete nodeData.onAddChild;
+      return sanitizeForFirestore({
+        id: node.id,
+        type: node.type || 'custom',
+        position: node.position,
+        data: nodeData,
+      });
+    });
+    payload.nodes = cleanNodes;
+    payload.nodeCount = typeof data.nodeCount === 'number' ? data.nodeCount : cleanNodes.length;
+    payload.previewNodes = buildPreviewNodes(data.nodes);
+  }
+  if (Array.isArray(data.edges)) {
+    const cleanEdges = sanitizeForFirestore(data.edges).map((edge) =>
+      sanitizeForFirestore({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle ?? null,
+        targetHandle: edge.targetHandle ?? null,
+        type: edge.type || 'default',
+        animated: Boolean(edge.animated),
+        zIndex: 0,
+        style: edge.style ?? undefined,
+        data: edge.data ?? undefined,
+      })
+    );
+    payload.edges = cleanEdges;
+  }
+  if (typeof data.coverColor === 'string') {
+    payload.coverColor = data.coverColor;
+  }
+
+  await updateDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId), payload);
+}
+
+export async function deleteUserMindMap(mindmapId: string): Promise<void> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+  await deleteDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId));
 }
 
 export async function deleteUserDocument(

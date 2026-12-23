@@ -209,11 +209,11 @@ function buildMindMapGraph(
     }
   });
 
-  const SUBTOPIC_GAP_Y = 104;
-  const BRANCH_GROUP_GAP_Y = 54;
-  const BRANCH_OFFSET_X = 330;
-  const SUBTOPIC_OFFSET_X = 300;
-  const ROOT_X = 520;
+  const SUBTOPIC_GAP_Y = 122;
+  const BRANCH_GROUP_GAP_Y = 72;
+  const BRANCH_OFFSET_X = 360;
+  const SUBTOPIC_OFFSET_X = 330;
+  const ROOT_X = 620;
 
   const calculateBranchHeight = (branch: RawBranchInput): number => {
     const subCount = Math.min(Array.isArray(branch.subtopics) ? branch.subtopics.length : 0, 5);
@@ -275,10 +275,17 @@ function buildMindMapGraph(
         },
       });
 
+      const sourceHandle = direction === 1 ? 'right' : 'left';
+      const targetHandle = direction === 1 ? 'left' : 'right';
+
       edges.push({
         id: `e-root-${branchId}`,
         source: 'root',
         target: branchId,
+        sourceHandle,
+        targetHandle,
+        type: 'default',
+        zIndex: 0,
         animated: true,
         style: { stroke: color, strokeWidth: 2 },
       });
@@ -313,6 +320,10 @@ function buildMindMapGraph(
             id: `e-${branchId}-${subId}`,
             source: branchId,
             target: subId,
+            sourceHandle,
+            targetHandle,
+            type: 'default',
+            zIndex: 0,
             style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
           });
         });

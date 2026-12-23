@@ -1,0 +1,122 @@
+import type { Edge, Node } from '@xyflow/react';
+
+export type HandleSide = 'left' | 'right' | 'top' | 'bottom';
+export type EdgeShapeType = 'default' | 'smoothstep' | 'straight';
+
+const DEFAULT_NODE_WIDTH = 220;
+const DEFAULT_NODE_HEIGHT = 76;
+
+function getNodeCenter(node: Node): { x: number; y: number } {
+  const width =
+    typeof node.measured?.width === 'number' && node.measured.width > 0
+      ? node.measured.width
+      : typeof node.width === 'number' && node.width > 0
+        ? node.width
+        : DEFAULT_NODE_WIDTH;
+
+  const height =
+    typeof node.measured?.height === 'number' && node.measured.height > 0
+      ? node.measured.height
+      : typeof node.height === 'number' && node.height > 0
+        ? node.height
+        : DEFAULT_NODE_HEIGHT;
+
+  return {
+    x: node.position.x + width / 2,
+    y: node.position.y + height / 2,
+  };
+}
+
+/**
+ * Determine the nearest handle sides between two nodes based on their centers.
+ * Horizontal separation uses left/right; vertical separation uses top/bottom.
+ */
+export function getNearestHandles(
+  sourceNode: Node,
+  targetNode: Node
+): { sourceHandle: HandleSide; targetHandle: HandleSide } {
+  const sc = getNodeCenter(sourceNode);
+  const tc = getNodeCenter(targetNode);
+  const dx = tc.x - sc.x;
+  const dy = tc.y - sc.y;
+
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0
+      ? { sourceHandle: 'right', targetHandle: 'left' }
+      : { sourceHandle: 'left', targetHandle: 'right' };
+  }
+
+  return dy >= 0
+    ? { sourceHandle: 'bottom', targetHandle: 'top' }
+    : { sourceHandle: 'top', targetHandle: 'bottom' };
+}
+
+/**
+ * Recalculate `sourceHandle` and `targetHandle` for edges that are not manually locked.
+ * Optionally restrict recalculation to edges touching specific node IDs (e.g. while dragging).
+ */
+export function routeEdgesToNearestHandles(
+  nodes: Node[],
+  edges: Edge[],
+  onlyForNodeIds?: Set<string>
+): Edge[] {
+  const nodeMap = new Map<string, Node>();
+  for (const n of nodes) {
+    nodeMap.set(n.id, n);
+  }
+
+  let changed = false;
+  const nextEdges = edges.map((edge) => {
+    const data = (edge.data ?? {}) as Record<string, unknown>;
+    const isManual = data.manualHandles === true;
+
+    const shouldCheck =
+      !onlyForNodeIds ||
+      onlyForNodeIds.has(edge.source) ||
+      onlyForNodeIds.has(edge.target);
+
+    if (isManual || !shouldCheck) {
+      if (edge.zIndex !== 0) {
+        changed = true;
+        return { ...edge, zIndex: 0 };
+      }
+      return edge;
+    }
+
+    const sourceNode = nodeMap.get(edge.source);
+    const targetNode = nodeMap.get(edge.target);
+    if (!sourceNode || !targetNode) return edge;
+
+    const { sourceHandle, targetHandle } = getNearestHandles(sourceNode, targetNode);
+
+    if (
+      edge.sourceHandle === sourceHandle &&
+      edge.targetHandle === targetHandle &&
+      edge.zIndex === 0
+    ) {
+      return edge;
+    }
+
+    changed = true;
+    return {
+      ...edge,
+      sourceHandle,
+      targetHandle,
+      zIndex: 0,
+    };
+  });
+
+  return changed ? nextEdges : edges;
+}
+
+/**
+ * Ensure edges stay below nodes and carry valid visual defaults.
+ */
+export function normalizeEdges(nodes: Node[], edges: Edge[]): Edge[] {
+  const base = edges.map((edge) => ({
+    ...edge,
+    type: edge.type || 'default',
+    zIndex: 0,
+  }));
+  return routeEdgesToNearestHandles(nodes, base);
+}

@@ -435,3 +435,22 @@ body::before {
 .uiverse-google-btn:hover {
   transform: scale(1.02);
 }
+
+
+/* React Flow layer ordering: keep edges strictly beneath nodes and text */
+.react-flow__edges {
+  z-index: 1 !important;
+}
+
+.react-flow__nodes {
+  z-index: 2 !important;
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--gw-accent) !important;
+  stroke-width: 3px !important;
+}
+
+.react-flow__edge-updater {
+  cursor: grab;
+}

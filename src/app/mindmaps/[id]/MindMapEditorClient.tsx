@@ -1,14 +1,17 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import {
   ReactFlow,
   Controls,
   MiniMap,
   Background,
+  ConnectionMode,
   useNodesState,
   useEdgesState,
   addEdge,
+  reconnectEdge,
   Connection,
   Edge,
   EdgeChange,
@@ -16,10 +19,11 @@ import {
   NodeChange,
   NodeTypes,
   BackgroundVariant,
-  ReactFlowInstance
+  ReactFlowInstance,
 } from '@xyflow/react';
+import { AlertCircle, Loader2, ArrowLeft } from 'lucide-react';
 import CustomNode from '@/components/mindmap/CustomNode';
-import MindMapToolbar from '@/components/mindmap/MindMapToolbar';
+import MindMapToolbar, { type SaveStatus } from '@/components/mindmap/MindMapToolbar';
 import MindMapLeftPanel from '@/components/mindmap/MindMapLeftPanel';
 import MindMapRightPanel from '@/components/mindmap/MindMapRightPanel';
 import ExportModal from '@/components/mindmap/ExportModal';
@@ -27,7 +31,12 @@ import ShareModal from '@/components/mindmap/ShareModal';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { initialMindMapData } from '@/data/mockMindMaps';
 import { useAuth } from '@/hooks/useAuth';
-import { getMindMapById } from '@/lib/firestore';
+import { getMindMapById, updateMindMap } from '@/lib/firestore';
+import {
+  getNearestHandles,
+  normalizeEdges,
+  routeEdgesToNearestHandles,
+} from '@/lib/mindmapRouting';
 
 interface MindMapEditorClientProps {
   id: string;
@@ -44,6 +53,7 @@ interface HistoryState {
 }
 
 const MAX_HISTORY = 30;
+const AUTO_SAVE_DELAY_MS = 1500;
 const MIN_PANEL_WIDTH = 200;
 const MAX_PANEL_WIDTH = 420;
 
@@ -68,36 +78,33 @@ const deepCloneValue = <T,>(value: T): T => {
 
 const cloneSnapshot = (nodes: Node[], edges: Edge[]): HistorySnapshot => ({
   nodes: nodes.map((n) => deepCloneValue(n)),
-  edges: edges.map((e) => deepCloneValue(e))
+  edges: edges.map((e) => deepCloneValue(e)),
 });
 
 export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const { user, loading: authLoading } = useAuth();
-  const mapData = initialMindMapData[id] || initialMindMapData['mm-1'];
+  const isMockId = Boolean(initialMindMapData[id]);
+  const fallbackData = initialMindMapData[id];
 
   // State
-  const [title, setTitle] = useState(mapData.title);
-  const [nodes, setNodes, onNodesChange] = useNodesState(mapData.nodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(mapData.edges);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>('root');
+  const [title, setTitle] = useState(fallbackData?.title || 'กำลังโหลดแผนผัง...');
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(fallbackData?.nodes || []);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
+    fallbackData ? normalizeEdges(fallbackData.nodes, fallbackData.edges) : []
+  );
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
+    fallbackData ? 'root' : null
+  );
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (initialMindMapData[id] || authLoading || !user) return;
-    let active = true;
-    getMindMapById(id, user.uid)
-      .then((remote) => {
-        if (!active || !remote) return;
-        setTitle(remote.title);
-        if (remote.nodes.length > 0) setNodes(remote.nodes);
-        if (remote.edges.length > 0) setEdges(remote.edges);
-      })
-      .catch((err) => {
-        console.warn('[MindMapEditor] Failed to load mind map from Firestore:', err);
-      });
-    return () => {
-      active = false;
-    };
-  }, [id, user, authLoading, setNodes, setEdges]);
+  const [isLoadingMap, setIsLoadingMap] = useState(!isMockId);
+  const [notFound, setNotFound] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+
+  // Track whether initial load from Firestore is finished so we don't auto-save empty state
+  const isHydratedRef = useRef(isMockId);
+  const isDirtyRef = useRef(false);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Undo / Redo history
   const [history, setHistory] = useState<HistoryState>({ past: [], future: [] });
@@ -115,12 +122,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const [exportOpen, setExportOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [rootDeleteAlertOpen, setRootDeleteAlertOpen] = useState(false);
-  const [isSaved, setIsSaved] = useState(true);
   const [isAiGenerating, setIsAiGenerating] = useState(false);
 
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
   const nodesRef = useRef<Node[]>(nodes);
   const edgesRef = useRef<Edge[]>(edges);
+  const titleRef = useRef<string>(title);
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -130,11 +138,124 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     edgesRef.current = edges;
   }, [edges]);
 
+  useEffect(() => {
+    titleRef.current = title;
+  }, [title]);
+
+  // Load Firestore Mind Map when not a mock sample ID
+  useEffect(() => {
+    if (isMockId) {
+      setIsLoadingMap(false);
+      isHydratedRef.current = true;
+      return;
+    }
+    if (authLoading) return;
+    if (!user) {
+      setIsLoadingMap(false);
+      setNotFound(true);
+      return;
+    }
+
+    let active = true;
+    setIsLoadingMap(true);
+    setNotFound(false);
+    isHydratedRef.current = false;
+
+    getMindMapById(id, user.uid)
+      .then((remote) => {
+        if (!active) return;
+        if (!remote) {
+          setNotFound(true);
+          setIsLoadingMap(false);
+          return;
+        }
+        const loadedNodes = remote.nodes.length > 0 ? remote.nodes : [];
+        const loadedEdges = normalizeEdges(loadedNodes, remote.edges);
+
+        setTitle(remote.title);
+        setNodes(loadedNodes);
+        setEdges(loadedEdges);
+        setSelectedNodeId(loadedNodes[0]?.id ?? null);
+        setSelectedEdgeId(null);
+        setSaveStatus('saved');
+        isDirtyRef.current = false;
+        isHydratedRef.current = true;
+        setIsLoadingMap(false);
+
+        requestAnimationFrame(() => {
+          reactFlowInstance.current?.fitView({ padding: 0.2, duration: 350 });
+        });
+      })
+      .catch((err) => {
+        console.error('[MindMapEditor] Failed to load mind map from Firestore:', err);
+        if (!active) return;
+        setNotFound(true);
+        setIsLoadingMap(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [id, isMockId, user, authLoading, setNodes, setEdges]);
+
+  // Save helper
+  const performSave = useCallback(async () => {
+    if (isMockId || !user || !isHydratedRef.current) {
+      setSaveStatus('saved');
+      isDirtyRef.current = false;
+      return;
+    }
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+
+    setSaveStatus('saving');
+    try {
+      const currentNodes = nodesRef.current;
+      const currentEdges = edgesRef.current;
+      await updateMindMap(id, user.uid, {
+        title: titleRef.current,
+        nodes: currentNodes,
+        edges: currentEdges,
+        nodeCount: currentNodes.length,
+      });
+      isDirtyRef.current = false;
+      setSaveStatus('saved');
+    } catch (err) {
+      console.error('[MindMapEditor] Failed to save mind map:', err);
+      setSaveStatus('error');
+    }
+  }, [id, isMockId, user]);
+
+  // Schedule debounced Auto-save (~1.5s)
+  const markDirty = useCallback(() => {
+    if (!isHydratedRef.current) return;
+    isDirtyRef.current = true;
+    setSaveStatus('dirty');
+
+    if (isMockId || !user) return;
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = setTimeout(() => {
+      performSave();
+    }, AUTO_SAVE_DELAY_MS);
+  }, [isMockId, user, performSave]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+      }
+    };
+  }, []);
+
   const pushHistory = useCallback((snapshotNodes: Node[], snapshotEdges: Edge[]) => {
     const snap = cloneSnapshot(snapshotNodes, snapshotEdges);
     const nextHistory: HistoryState = {
       past: [...historyRef.current.past, snap].slice(-MAX_HISTORY),
-      future: []
+      future: [],
     };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
@@ -148,30 +269,87 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     setRightWidth(clampPanelWidth(w));
   }, []);
 
+  const handleTitleChange = useCallback(
+    (newTitle: string) => {
+      setTitle(newTitle);
+      titleRef.current = newTitle;
+      markDirty();
+    },
+    [markDirty]
+  );
+
   // Register Custom Node Type
   const nodeTypes: NodeTypes = useMemo(() => ({ custom: CustomNode }), []);
 
-  // Selected Node Object
-  const selectedNode = useMemo(() => {
-    return nodes.find((n) => n.id === selectedNodeId) || null;
-  }, [nodes, selectedNodeId]);
+  // Selected objects
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === selectedNodeId) || null,
+    [nodes, selectedNodeId]
+  );
+  const selectedEdge = useMemo(
+    () => edges.find((e) => e.id === selectedEdgeId) || null,
+    [edges, selectedEdgeId]
+  );
 
-  // Connect handler
+  // Connect handler (with automatic nearest-side fallback)
   const onConnect = useCallback(
     (params: Connection) => {
+      if (!params.source || !params.target || params.source === params.target) return;
       pushHistory(nodesRef.current, edgesRef.current);
+
+      const sourceNode = nodesRef.current.find((n) => n.id === params.source);
+      const targetNode = nodesRef.current.find((n) => n.id === params.target);
+      const autoHandles =
+        sourceNode && targetNode ? getNearestHandles(sourceNode, targetNode) : null;
+
+      const hasExplicitHandles = Boolean(params.sourceHandle && params.targetHandle);
+
       setEdges((eds) =>
         addEdge(
           {
             ...params,
-            style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 }
+            sourceHandle: params.sourceHandle || autoHandles?.sourceHandle || 'right',
+            targetHandle: params.targetHandle || autoHandles?.targetHandle || 'left',
+            type: 'default',
+            zIndex: 0,
+            data: hasExplicitHandles ? { manualHandles: true } : undefined,
+            style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
           },
           eds
         )
       );
-      setIsSaved(false);
+      markDirty();
     },
-    [pushHistory, setEdges]
+    [pushHistory, setEdges, markDirty]
+  );
+
+  // Reconnect edge endpoints interactively & lock manual handles
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      pushHistory(nodesRef.current, edgesRef.current);
+      setEdges((eds) =>
+        reconnectEdge(oldEdge, newConnection, eds).map((edge) => {
+          if (
+            edge.source === newConnection.source &&
+            edge.target === newConnection.target &&
+            edge.sourceHandle === newConnection.sourceHandle &&
+            edge.targetHandle === newConnection.targetHandle
+          ) {
+            return {
+              ...edge,
+              zIndex: 0,
+              data: {
+                ...(edge.data || {}),
+                manualHandles: true,
+              },
+            };
+          }
+          return edge;
+        })
+      );
+      markDirty();
+    },
+    [pushHistory, setEdges, markDirty]
   );
 
   // Record history once before dragging a node
@@ -179,13 +357,45 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     pushHistory(nodesRef.current, edgesRef.current);
   }, [pushHistory]);
 
-  // Node selection
+  // Live smart edge routing while dragging
+  const onNodeDrag = useCallback(
+    (_: React.MouseEvent | MouseEvent | TouchEvent, draggedNode: Node) => {
+      const updatedNodes = nodesRef.current.map((n) =>
+        n.id === draggedNode.id ? { ...n, position: draggedNode.position } : n
+      );
+      const touchedIds = new Set([draggedNode.id]);
+      setEdges((eds) => routeEdgesToNearestHandles(updatedNodes, eds, touchedIds));
+    },
+    [setEdges]
+  );
+
+  // Final smart edge routing + mark dirty when drag finishes
+  const onNodeDragStop = useCallback(
+    (_: React.MouseEvent | MouseEvent | TouchEvent, draggedNode: Node) => {
+      const updatedNodes = nodesRef.current.map((n) =>
+        n.id === draggedNode.id ? { ...n, position: draggedNode.position } : n
+      );
+      const touchedIds = new Set([draggedNode.id]);
+      setEdges((eds) => routeEdgesToNearestHandles(updatedNodes, eds, touchedIds));
+      markDirty();
+    },
+    [setEdges, markDirty]
+  );
+
+  // Node & Edge selection
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     setSelectedNodeId(node.id);
+    setSelectedEdgeId(null);
+  }, []);
+
+  const onEdgeClick = useCallback((_: React.MouseEvent, edge: Edge) => {
+    setSelectedEdgeId(edge.id);
+    setSelectedNodeId(null);
+    setRightCollapsed(false);
   }, []);
 
   const onPaneClick = useCallback(() => {
-    // Keep selection
+    setSelectedEdgeId(null);
   }, []);
 
   // Update Node Data from Right Panel
@@ -199,16 +409,56 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               ...node,
               data: {
                 ...node.data,
-                ...updatedData
-              }
+                ...updatedData,
+              },
             };
           }
           return node;
         })
       );
-      setIsSaved(false);
+      markDirty();
     },
-    [pushHistory, setNodes]
+    [pushHistory, setNodes, markDirty]
+  );
+
+  // Update Edge properties from Right Panel
+  const handleUpdateEdge = useCallback(
+    (edgeId: string, updates: Partial<Edge> & { resetHandles?: boolean }) => {
+      pushHistory(nodesRef.current, edgesRef.current);
+      setEdges((eds) => {
+        const mapped = eds.map((edge) => {
+          if (edge.id !== edgeId) return edge;
+          const nextData = { ...((edge.data ?? {}) as Record<string, unknown>) };
+          if (updates.resetHandles) {
+            delete nextData.manualHandles;
+          }
+          const { resetHandles: _ignored, ...rest } = updates;
+          void _ignored;
+          return {
+            ...edge,
+            ...rest,
+            zIndex: 0,
+            data: Object.keys(nextData).length > 0 ? nextData : undefined,
+          };
+        });
+        return updates.resetHandles
+          ? routeEdgesToNearestHandles(nodesRef.current, mapped)
+          : mapped;
+      });
+      markDirty();
+    },
+    [pushHistory, setEdges, markDirty]
+  );
+
+  // Delete Edge
+  const handleDeleteEdge = useCallback(
+    (edgeId: string) => {
+      pushHistory(nodesRef.current, edgesRef.current);
+      setEdges((eds) => eds.filter((e) => e.id !== edgeId));
+      setSelectedEdgeId((sel) => (sel === edgeId ? null : sel));
+      markDirty();
+    },
+    [pushHistory, setEdges, markDirty]
   );
 
   // Add new branch or subtopic
@@ -221,7 +471,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       pushHistory(currentNodes, edgesRef.current);
 
       const newId = `node-${Date.now()}`;
-      const baseX = parent.position.x + (level === 'subtopic' ? 280 : 300);
+      const baseX = parent.position.x + (level === 'subtopic' ? 320 : 350);
       const baseY = parent.position.y;
 
       const isOverlapping = (x: number, y: number) =>
@@ -240,7 +490,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           break;
         }
         if (step === 29) {
-          posX = baseX + 260;
+          posX = baseX + 280;
           posY = baseY;
         }
       }
@@ -253,25 +503,31 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         data: {
           label: level === 'branch' ? `หัวข้อใหม่ (${currentNodes.length})` : 'ข้อย่อยใหม่',
           description: 'เพิ่มคำอธิบายสั้นๆ ของหัวข้อนี้',
-          level: level,
-          color: level === 'branch' ? 'var(--gw-accent)' : undefined,
-          fontSize: level === 'branch' ? '15px' : '13px'
-        }
+          level,
+          color: level === 'branch' ? '#0f766e' : undefined,
+          fontSize: level === 'branch' ? '14px' : '12px',
+        },
       };
 
+      const { sourceHandle, targetHandle } = getNearestHandles(parent, newNode);
       const newEdge: Edge = {
         id: `e-${parent.id}-${newId}`,
         source: parent.id,
         target: newId,
-        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 }
+        sourceHandle,
+        targetHandle,
+        type: 'default',
+        zIndex: 0,
+        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
       };
 
       setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), newNode]);
       setEdges((eds) => [...eds, newEdge]);
       setSelectedNodeId(newId);
-      setIsSaved(false);
+      setSelectedEdgeId(null);
+      markDirty();
     },
-    [pushHistory, selectedNodeId, setNodes, setEdges]
+    [pushHistory, selectedNodeId, setNodes, setEdges, markDirty]
   );
 
   // Quick Add Child directly from a node's + button
@@ -287,7 +543,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       const level: 'branch' | 'subtopic' =
         parent.data?.level === 'root' ? 'branch' : 'subtopic';
       const siblingCount = currentEdges.filter((e) => e.source === parentId).length;
-      const offsetStep = Math.ceil(siblingCount / 2) * 120;
+      const offsetStep = Math.ceil(siblingCount / 2) * 124;
       const offsetY =
         siblingCount === 0 ? 0 : (siblingCount % 2 === 1 ? 1 : -1) * offsetStep;
 
@@ -297,31 +553,37 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         type: 'custom',
         selected: true,
         position: {
-          x: parent.position.x + 300,
-          y: parent.position.y + offsetY
+          x: parent.position.x + 340,
+          y: parent.position.y + offsetY,
         },
         data: {
           label: level === 'branch' ? `หัวข้อใหม่ (${currentNodes.length})` : 'ข้อย่อยใหม่',
           description: 'เพิ่มคำอธิบายสั้นๆ ของหัวข้อนี้',
           level,
-          color: level === 'branch' ? 'var(--gw-accent)' : undefined,
-          fontSize: level === 'branch' ? '15px' : '13px'
-        }
+          color: level === 'branch' ? '#0f766e' : undefined,
+          fontSize: level === 'branch' ? '14px' : '12px',
+        },
       };
 
+      const { sourceHandle, targetHandle } = getNearestHandles(parent, newNode);
       const newEdge: Edge = {
         id: `e-${parentId}-${newId}`,
         source: parentId,
         target: newId,
-        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 }
+        sourceHandle,
+        targetHandle,
+        type: 'default',
+        zIndex: 0,
+        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
       };
 
       setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), newNode]);
       setEdges((eds) => [...eds, newEdge]);
       setSelectedNodeId(newId);
-      setIsSaved(false);
+      setSelectedEdgeId(null);
+      markDirty();
     },
-    [pushHistory, setNodes, setEdges]
+    [pushHistory, setNodes, setEdges, markDirty]
   );
 
   // Delete node
@@ -335,12 +597,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       setNodes((nds) => nds.filter((n) => n.id !== nodeId));
       setEdges((eds) => eds.filter((e) => e.source !== nodeId && e.target !== nodeId));
       setSelectedNodeId('root');
-      setIsSaved(false);
+      setSelectedEdgeId(null);
+      markDirty();
     },
-    [pushHistory, setNodes, setEdges]
+    [pushHistory, setNodes, setEdges, markDirty]
   );
 
-  // Hierarchical Tree Auto-Layout
+  // Hierarchical Tree Auto-Layout + nearest-side edge routing
   const handleAutoLayout = useCallback(() => {
     const currentNodes = nodesRef.current;
     const currentEdges = edgesRef.current;
@@ -367,33 +630,26 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       }
     }
 
-    // Determine ordered root candidates
     const roots: string[] = [];
-    if (nodeIds.has('root')) {
-      roots.push('root');
-    }
+    if (nodeIds.has('root')) roots.push('root');
     for (const n of currentNodes) {
-      if ((inDegree.get(n.id) || 0) === 0 && !roots.includes(n.id)) {
-        roots.push(n.id);
-      }
+      if ((inDegree.get(n.id) || 0) === 0 && !roots.includes(n.id)) roots.push(n.id);
     }
-    if (roots.length === 0) {
-      roots.push(currentNodes[0].id);
-    }
+    if (roots.length === 0) roots.push(currentNodes[0].id);
 
     const visited = new Set<string>();
     const treeChildren = new Map<string, string[]>();
 
-    const buildSpanningTree = (id: string) => {
-      visited.add(id);
+    const buildSpanningTree = (nodeId: string) => {
+      visited.add(nodeId);
       const validChildren: string[] = [];
-      for (const childId of childrenMap.get(id) || []) {
+      for (const childId of childrenMap.get(nodeId) || []) {
         if (!visited.has(childId)) {
           visited.add(childId);
           validChildren.push(childId);
         }
       }
-      treeChildren.set(id, validChildren);
+      treeChildren.set(nodeId, validChildren);
       for (const childId of validChildren) {
         buildSpanningTree(childId);
       }
@@ -406,7 +662,6 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         buildSpanningTree(r);
       }
     }
-    // Catch any disconnected cycle components
     for (const n of currentNodes) {
       if (!visited.has(n.id)) {
         forestRoots.push(n.id);
@@ -414,35 +669,35 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       }
     }
 
-    const COLUMN_GAP_X = 320;
+    const COLUMN_GAP_X = 350;
     const NODE_HEIGHT = 110;
-    const VERTICAL_GAP = 36;
+    const VERTICAL_GAP = 42;
     const SLOT_HEIGHT = NODE_HEIGHT + VERTICAL_GAP;
 
     const subtreeHeights = new Map<string, number>();
-    const computeHeight = (id: string): number => {
-      const children = treeChildren.get(id) || [];
+    const computeHeight = (nodeId: string): number => {
+      const children = treeChildren.get(nodeId) || [];
       if (children.length === 0) {
-        subtreeHeights.set(id, SLOT_HEIGHT);
+        subtreeHeights.set(nodeId, SLOT_HEIGHT);
         return SLOT_HEIGHT;
       }
       const sum = children.reduce((acc, cid) => acc + computeHeight(cid), 0);
-      subtreeHeights.set(id, sum);
+      subtreeHeights.set(nodeId, sum);
       return sum;
     };
 
     const totalForestHeight = forestRoots.reduce((acc, r) => acc + computeHeight(r), 0);
     const positions = new Map<string, { x: number; y: number }>();
 
-    const assignPositions = (id: string, depth: number, startY: number) => {
-      const height = subtreeHeights.get(id) || SLOT_HEIGHT;
-      positions.set(id, {
+    const assignPositions = (nodeId: string, depth: number, startY: number) => {
+      const height = subtreeHeights.get(nodeId) || SLOT_HEIGHT;
+      positions.set(nodeId, {
         x: depth * COLUMN_GAP_X,
-        y: startY + height / 2 - NODE_HEIGHT / 2
+        y: startY + height / 2 - NODE_HEIGHT / 2,
       });
 
       let childY = startY;
-      for (const cid of treeChildren.get(id) || []) {
+      for (const cid of treeChildren.get(nodeId) || []) {
         const ch = subtreeHeights.get(cid) || SLOT_HEIGHT;
         assignPositions(cid, depth + 1, childY);
         childY += ch;
@@ -456,77 +711,100 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       currentRootY += rh;
     }
 
-    setNodes((nds) =>
-      nds.map((n) => {
-        const pos = positions.get(n.id);
-        return pos ? { ...n, position: pos } : n;
-      })
-    );
-    setIsSaved(false);
+    const nextNodes = currentNodes.map((n) => {
+      const pos = positions.get(n.id);
+      return pos ? { ...n, position: pos } : n;
+    });
+    const nextEdges = routeEdgesToNearestHandles(nextNodes, currentEdges);
+
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    markDirty();
 
     requestAnimationFrame(() => {
       reactFlowInstance.current?.fitView({ padding: 0.2, duration: 500 });
     });
-  }, [pushHistory, setNodes]);
+  }, [pushHistory, setNodes, setEdges, markDirty]);
 
-  // AI Generate (Auto-organize / layout animation)
+  // AI Generate (adds a suggested branch + subtopic with smart handles)
   const handleAiGenerate = useCallback(() => {
     setIsAiGenerating(true);
     setTimeout(() => {
       const currentNodes = nodesRef.current;
       const currentEdges = edgesRef.current;
+      const rootNode = currentNodes.find((n) => n.id === 'root') || currentNodes[0];
+      if (!rootNode) {
+        setIsAiGenerating(false);
+        return;
+      }
+
       pushHistory(currentNodes, currentEdges);
 
-      const newBranchId = `branch-ai-${Date.now()}`;
-      const newSubId = `sub-ai-${Date.now()}`;
+      const stamp = Date.now();
+      const newBranchId = `branch-ai-${stamp}`;
+      const newSubId = `sub-ai-${stamp}`;
 
       const newBranch: Node = {
         id: newBranchId,
         type: 'custom',
-        position: { x: 380, y: 460 },
+        position: { x: rootNode.position.x + 360, y: rootNode.position.y + 220 },
         data: {
-          label: '5. NoSQL & Big Data',
-          description: 'ฐานข้อมูลรูปแบบใหม่เพื่อรองรับข้อมูลขนาดใหญ่ (MongoDB, Cassandra)',
+          label: 'หัวข้อเพิ่มเติม (AI)',
+          description: 'แนวคิดเพิ่มเติมที่แนะนำให้ศึกษาต่อยอดจากแผนผังนี้',
           level: 'branch',
-          color: 'var(--gw-positive)',
-          fontSize: '15px'
-        }
+          color: '#059669',
+          fontSize: '14px',
+        },
       };
 
       const newSub: Node = {
         id: newSubId,
         type: 'custom',
-        position: { x: 680, y: 480 },
+        position: { x: rootNode.position.x + 690, y: rootNode.position.y + 220 },
         data: {
-          label: 'Document Store (JSON)',
-          description: 'การจัดเก็บข้อมูลแบบ Schema-less สะดวกต่อการขยายตัว',
+          label: 'รายละเอียดสำคัญ',
+          description: 'แก้ไขข้อความหรือแตกหัวข้อย่อยเพิ่มได้ตามต้องการ',
           level: 'subtopic',
-          fontSize: '13px'
-        }
+          color: '#FFFFFF',
+          fontSize: '12px',
+        },
       };
+
+      const h1 = getNearestHandles(rootNode, newBranch);
+      const h2 = getNearestHandles(newBranch, newSub);
 
       const edge1: Edge = {
         id: `e-root-${newBranchId}`,
-        source: 'root',
+        source: rootNode.id,
         target: newBranchId,
+        sourceHandle: h1.sourceHandle,
+        targetHandle: h1.targetHandle,
+        type: 'default',
+        zIndex: 0,
         animated: true,
-        style: { stroke: 'var(--gw-positive)', strokeWidth: 2 }
+        style: { stroke: '#059669', strokeWidth: 2 },
       };
 
       const edge2: Edge = {
         id: `e-${newBranchId}-${newSubId}`,
         source: newBranchId,
         target: newSubId,
-        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 }
+        sourceHandle: h2.sourceHandle,
+        targetHandle: h2.targetHandle,
+        type: 'default',
+        zIndex: 0,
+        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
       };
 
       setNodes((nds) => [...nds, newBranch, newSub]);
       setEdges((eds) => [...eds, edge1, edge2]);
       setIsAiGenerating(false);
-      setIsSaved(false);
-      reactFlowInstance.current?.fitView({ duration: 800 });
-    }, 1000);
-  }, [pushHistory, setNodes, setEdges]);
+      markDirty();
+      requestAnimationFrame(() => {
+        reactFlowInstance.current?.fitView({ padding: 0.2, duration: 700 });
+      });
+    }, 650);
+  }, [pushHistory, setNodes, setEdges, markDirty]);
 
   // Undo / Redo handlers
   const handleUndo = useCallback(() => {
@@ -539,7 +817,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
 
     const nextHistory: HistoryState = {
       past: prev.past.slice(0, -1),
-      future: [...prev.future, currentSnap].slice(-MAX_HISTORY)
+      future: [...prev.future, currentSnap].slice(-MAX_HISTORY),
     };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
@@ -548,14 +826,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     edgesRef.current = target.edges;
     setNodes(target.nodes);
     setEdges(target.edges);
-    setIsSaved(false);
+    markDirty();
     setSelectedNodeId((sel) =>
-      sel && target.nodes.some((n) => n.id === sel)
-        ? sel
-        : target.nodes[0]?.id ?? null
+      sel && target.nodes.some((n) => n.id === sel) ? sel : target.nodes[0]?.id ?? null
     );
+    setSelectedEdgeId(null);
     setHistoryVersion((v) => v + 1);
-  }, [setNodes, setEdges]);
+  }, [setNodes, setEdges, markDirty]);
 
   const handleRedo = useCallback(() => {
     const prev = historyRef.current;
@@ -567,7 +844,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
 
     const nextHistory: HistoryState = {
       past: [...prev.past, currentSnap].slice(-MAX_HISTORY),
-      future: prev.future.slice(0, -1)
+      future: prev.future.slice(0, -1),
     };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
@@ -576,14 +853,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     edgesRef.current = target.edges;
     setNodes(target.nodes);
     setEdges(target.edges);
-    setIsSaved(false);
+    markDirty();
     setSelectedNodeId((sel) =>
-      sel && target.nodes.some((n) => n.id === sel)
-        ? sel
-        : target.nodes[0]?.id ?? null
+      sel && target.nodes.some((n) => n.id === sel) ? sel : target.nodes[0]?.id ?? null
     );
+    setSelectedEdgeId(null);
     setHistoryVersion((v) => v + 1);
-  }, [setNodes, setEdges]);
+  }, [setNodes, setEdges, markDirty]);
 
   // Wrapped ReactFlow change handlers
   const handleNodesChange = useCallback(
@@ -596,12 +872,12 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       const hasRemoval = filteredChanges.some((change) => change.type === 'remove');
       if (hasRemoval) {
         pushHistory(nodesRef.current, edgesRef.current);
-        setIsSaved(false);
+        markDirty();
       }
 
       onNodesChange(filteredChanges);
     },
-    [onNodesChange, pushHistory]
+    [onNodesChange, pushHistory, markDirty]
   );
 
   const handleEdgesChange = useCallback(
@@ -611,15 +887,15 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       const hasRemoval = changes.some((change) => change.type === 'remove');
       if (hasRemoval) {
         pushHistory(nodesRef.current, edgesRef.current);
-        setIsSaved(false);
+        markDirty();
       }
 
       onEdgesChange(changes);
     },
-    [onEdgesChange, pushHistory]
+    [onEdgesChange, pushHistory, markDirty]
   );
 
-  // Keyboard shortcuts: Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y
+  // Keyboard shortcuts: Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, Ctrl+S, Delete/Backspace on edge
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -633,47 +909,95 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         return;
       }
 
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId) {
+        e.preventDefault();
+        handleDeleteEdge(selectedEdgeId);
+        return;
+      }
+
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
 
       if (key === 'z') {
         e.preventDefault();
-        if (e.shiftKey) {
-          handleRedo();
-        } else {
-          handleUndo();
-        }
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
       } else if (key === 'y' && !e.shiftKey) {
         e.preventDefault();
         handleRedo();
+      } else if (key === 's') {
+        e.preventDefault();
+        performSave();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, performSave, selectedEdgeId, handleDeleteEdge]);
 
-  // Attach onAddChild cleanly without polluting node state or history snapshots
+  // Attach onAddChild cleanly without polluting node state or Firestore
   const nodesWithActions: Node[] = useMemo(
     () =>
       nodes.map((n) => ({
         ...n,
         data: {
           ...n.data,
-          onAddChild: handleAddChildFromNode
-        }
+          onAddChild: handleAddChildFromNode,
+        },
       })),
     [nodes, handleAddChildFromNode]
+  );
+
+  // Highlight selected edge visually
+  const styledEdges: Edge[] = useMemo(
+    () =>
+      edges.map((e) => ({
+        ...e,
+        selected: e.id === selectedEdgeId,
+        zIndex: 0,
+      })),
+    [edges, selectedEdgeId]
   );
 
   // Toolbar Actions
   const handleZoomIn = () => reactFlowInstance.current?.zoomIn();
   const handleZoomOut = () => reactFlowInstance.current?.zoomOut();
-  const handleFitView = () => reactFlowInstance.current?.fitView({ duration: 600 });
+  const handleFitView = () => reactFlowInstance.current?.fitView({ padding: 0.2, duration: 600 });
 
-  const handleSave = () => {
-    setIsSaved(true);
-  };
+  if (isLoadingMap) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-[var(--gw-bg)]">
+        <div className="gw-glass rounded-3xl px-8 py-7 flex flex-col items-center gap-3 text-center">
+          <Loader2 className="w-7 h-7 animate-spin text-[var(--gw-accent)]" />
+          <p className="text-sm font-semibold text-[var(--gw-text)]">กำลังโหลดแผนผังความคิด...</p>
+          <p className="text-xs text-[var(--gw-text-muted)]">ดึงข้อมูลจาก Cloud Firestore</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (notFound) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center p-4 bg-[var(--gw-bg)]">
+        <div className="gw-glass rounded-3xl px-8 py-8 max-w-md w-full flex flex-col items-center gap-3 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h2 className="text-lg font-bold text-[var(--gw-text)]">ไม่พบแผนผังความคิดนี้</h2>
+          <p className="text-xs text-[var(--gw-text-muted)] leading-relaxed">
+            แผนผังอาจถูกลบไปแล้ว หรือคุณไม่มีสิทธิ์เข้าถึงข้อมูลของบัญชีอื่น
+          </p>
+          <Link
+            href="/mindmaps"
+            className="gw-button-primary mt-2 px-5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            กลับไปหน้ารวม Mind Maps
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -682,14 +1006,14 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         backgroundColor: 'var(--gw-bg)',
         backgroundImage: 'var(--gw-wallpaper, var(--gw-bg-gradient))',
         backgroundSize: 'cover',
-        backgroundPosition: 'center'
+        backgroundPosition: 'center',
       }}
     >
       {/* Top Floating Glass Toolbar */}
       <div className="p-3 pb-0 z-20 shrink-0">
         <MindMapToolbar
           title={title}
-          onTitleChange={setTitle}
+          onTitleChange={handleTitleChange}
           onZoomIn={handleZoomIn}
           onZoomOut={handleZoomOut}
           onFitView={handleFitView}
@@ -697,8 +1021,8 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           onRedo={handleRedo}
           canUndo={history.past.length > 0}
           canRedo={history.future.length > 0}
-          onSave={handleSave}
-          isSaved={isSaved}
+          onSave={performSave}
+          saveStatus={saveStatus}
           onOpenExport={() => setExportOpen(true)}
           onOpenShare={() => setShareOpen(true)}
           onAiGenerate={handleAiGenerate}
@@ -716,6 +1040,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             selectedNodeId={selectedNodeId}
             onSelectNode={(nodeId) => {
               setSelectedNodeId(nodeId);
+              setSelectedEdgeId(null);
               const targetNode = nodes.find((n) => n.id === nodeId);
               if (targetNode) {
                 reactFlowInstance.current?.setCenter(
@@ -735,15 +1060,24 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         </div>
 
         {/* Center: React Flow Canvas */}
-        <div className="flex-1 h-full relative gw-glass rounded-2xl overflow-hidden">
+        <div
+          ref={canvasContainerRef}
+          className="flex-1 h-full relative gw-glass rounded-2xl overflow-hidden"
+        >
           <ReactFlow
             nodes={nodesWithActions}
-            edges={edges}
+            edges={styledEdges}
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
             onConnect={onConnect}
+            onReconnect={onReconnect}
+            edgesReconnectable
+            connectionMode={ConnectionMode.Loose}
             onNodeDragStart={onNodeDragStart}
+            onNodeDrag={onNodeDrag}
+            onNodeDragStop={onNodeDragStop}
             onNodeClick={onNodeClick}
+            onEdgeClick={onEdgeClick}
             onPaneClick={onPaneClick}
             nodeTypes={nodeTypes}
             onInit={(instance) => {
@@ -758,8 +1092,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             minZoom={0.2}
             maxZoom={2.5}
             defaultEdgeOptions={{
-              type: 'smoothstep',
-              style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 }
+              type: 'default',
+              zIndex: 0,
+              style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
             }}
           >
             <Background
@@ -800,23 +1135,29 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               onClick={() => setMobilePanel((p) => (p === 'right' ? 'none' : 'right'))}
               className="gw-button-primary min-h-[44px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
             >
-              คุณสมบัติ
+              {selectedEdge ? 'เส้นโยง' : 'คุณสมบัติ'}
             </button>
           </div>
 
           {/* Quick status badge on canvas */}
           <div className="gw-glass hidden sm:flex absolute bottom-4 left-14 z-10 px-3 py-1.5 rounded-xl text-[11px] text-[var(--gw-text-muted)] items-center gap-2 pointer-events-none">
             <span className="w-2 h-2 rounded-full bg-[var(--gw-positive)]" />
-            <span>React Flow Active • {nodes.length} โหนด • {edges.length} เส้นเชื่อม</span>
+            <span>
+              {isMockId ? 'Demo Canvas' : 'Firestore Sync'} • {nodes.length} โหนด • {edges.length}{' '}
+              เส้นเชื่อม
+            </span>
           </div>
         </div>
 
         {/* Right Panel (Desktop) */}
         <div className="hidden md:block h-full">
           <MindMapRightPanel
-            key={`${selectedNode?.id ?? 'none'}-${historyVersion}`}
+            key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}`}
             selectedNode={selectedNode}
+            selectedEdge={selectedEdge}
             onUpdateNode={handleUpdateNode}
+            onUpdateEdge={handleUpdateEdge}
+            onDeleteEdge={handleDeleteEdge}
             isCollapsed={rightCollapsed}
             onToggleCollapse={() => setRightCollapsed(!rightCollapsed)}
             width={rightWidth}
@@ -839,6 +1180,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
                   selectedNodeId={selectedNodeId}
                   onSelectNode={(nodeId) => {
                     setSelectedNodeId(nodeId);
+                    setSelectedEdgeId(null);
                     setMobilePanel('none');
                     const targetNode = nodes.find((n) => n.id === nodeId);
                     if (targetNode) {
@@ -856,9 +1198,12 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
                 />
               ) : (
                 <MindMapRightPanel
-                  key={`${selectedNode?.id ?? 'none'}-${historyVersion}`}
+                  key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}`}
                   selectedNode={selectedNode}
+                  selectedEdge={selectedEdge}
                   onUpdateNode={handleUpdateNode}
+                  onUpdateEdge={handleUpdateEdge}
+                  onDeleteEdge={handleDeleteEdge}
                   isCollapsed={false}
                   onToggleCollapse={() => setMobilePanel('none')}
                 />
@@ -873,6 +1218,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}
         mindMapTitle={title}
+        nodes={nodes}
+        edges={edges}
+        canvasRef={canvasContainerRef}
       />
       <ShareModal
         isOpen={shareOpen}

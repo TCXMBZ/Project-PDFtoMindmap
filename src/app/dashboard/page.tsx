@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Plus,
   Upload,
@@ -13,6 +14,7 @@ import {
   ArrowRight,
   HardDrive,
   Layers,
+  Loader2,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import StatCard from '@/components/dashboard/StatCard';
@@ -22,6 +24,7 @@ import RecentMindMapsGrid from '@/components/dashboard/RecentMindMapsGrid';
 import { mockUser } from '@/data/mockUser';
 import { useAuth } from '@/hooks/useAuth';
 import {
+  createBlankMindMap,
   getUserDocuments,
   getUserMindMaps,
   deleteUserDocument,
@@ -29,9 +32,11 @@ import {
 import type { DocumentItem, MindMapItem } from '@/types';
 
 export default function DashboardPage() {
+  const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [mindmaps, setMindmaps] = useState<MindMapItem[]>([]);
+  const [isCreatingMap, setIsCreatingMap] = useState(false);
 
   const displayName =
     user?.displayName?.trim() ||
@@ -85,7 +90,21 @@ export default function DashboardPage() {
   };
 
   const totalSummaries = documents.filter((d) => Boolean(d.overview)).length;
-  const primaryMindMapHref = mindmaps[0]?.id ? `/mindmaps/${mindmaps[0].id}` : '/documents/upload';
+
+  const handleCreateNewMindMap = async () => {
+    if (!user || isCreatingMap) {
+      if (!user) router.push('/login');
+      return;
+    }
+    setIsCreatingMap(true);
+    try {
+      const newId = await createBlankMindMap(user.uid, 'แผนผังความคิดใหม่');
+      router.push(`/mindmaps/${newId}`);
+    } catch (err) {
+      console.error('[DashboardPage] Failed to create mind map:', err);
+      setIsCreatingMap(false);
+    }
+  };
 
   return (
     <AppLayout>
@@ -118,13 +137,19 @@ export default function DashboardPage() {
               <Upload className="w-4 h-4 text-[var(--gw-accent)]" />
               อัปโหลดเอกสาร
             </Link>
-            <Link
-              href={primaryMindMapHref}
-              className="cursor-pointer gw-button-primary px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2"
+            <button
+              type="button"
+              onClick={handleCreateNewMindMap}
+              disabled={isCreatingMap}
+              className="cursor-pointer gw-button-primary px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 disabled:opacity-60"
             >
-              <Plus className="w-4 h-4" />
+              {isCreatingMap ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
               Create New Mind Map
-            </Link>
+            </button>
           </div>
         </div>
 
