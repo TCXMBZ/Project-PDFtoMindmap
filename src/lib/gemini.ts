@@ -36,7 +36,12 @@ interface RawGeminiPayload {
   branches?: RawBranchInput[];
 }
 
-const MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'] as const;
+const MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+] as const;
 const COOLDOWN_MS = 60_000;
 const MAX_INPUT_CHARS = 32_000;
 

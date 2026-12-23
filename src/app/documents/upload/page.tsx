@@ -130,9 +130,25 @@ export default function DocumentUploadPage() {
       if (stepTimer) clearTimeout(stepTimer);
       if (stepTimer2) clearTimeout(stepTimer2);
 
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || 'ไม่สามารถวิเคราะห์เอกสารได้ กรุณาลองใหม่อีกครั้ง');
+      const rawText = await response.text();
+      let data: Record<string, unknown> | null = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          const preview = rawText.replace(/\s+/g, ' ').trim().slice(0, 160);
+          throw new Error(
+            response.ok
+              ? 'เซิร์ฟเวอร์ตอบกลับข้อมูลไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง'
+              : `เซิร์ฟเวอร์เกิดข้อผิดพลาด (${response.status})${preview ? `: ${preview}` : ''}`
+          );
+        }
+      }
+      if (!response.ok || !data) {
+        throw new Error(
+          (typeof data?.error === 'string' && data.error) ||
+            `ไม่สามารถวิเคราะห์เอกสารได้ (${response.status}) กรุณาลองใหม่อีกครั้ง`
+        );
       }
 
       setStep('saving');
