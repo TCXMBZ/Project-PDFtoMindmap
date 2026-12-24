@@ -540,3 +540,118 @@ export async function deleteUserDocument(
     }
   }
 }
+
+export interface ChatHistoryEntry {
+  id: string;
+  userId: string;
+  documentId: string;
+  title: string;
+  messages: Array<{
+    id: string;
+    sender: 'user' | 'ai';
+    text: string;
+    timestamp: string;
+    suggestedActions?: string[];
+  }>;
+}
+
+const GENERAL_CHAT_DOC_KEY = '__general__';
+
+export async function getChatHistoryByDocument(
+  uid: string,
+  documentId?: string | null
+): Promise<ChatHistoryEntry | null> {
+  if (!db || !uid) return null;
+  const targetDocId = documentId && documentId.trim() ? documentId.trim() : GENERAL_CHAT_DOC_KEY;
+
+  const q = query(
+    collection(db, COLLECTIONS.CHAT_HISTORY),
+    where('userId', '==', uid),
+    where('documentId', '==', targetDocId)
+  );
+  const snapshot = await getDocs(q);
+  if (snapshot.empty) return null;
+
+  // Pick the most recently updated record if duplicates exist
+  const sorted = [...snapshot.docs].sort(
+    (a, b) =>
+      getTimestampMillis((b.data() as Record<string, unknown>).updatedAt) -
+      getTimestampMillis((a.data() as Record<string, unknown>).updatedAt)
+  );
+  const docSnap = sorted[0];
+  const data = docSnap.data() as Record<string, unknown>;
+  const rawMessages = Array.isArray(data.messages) ? data.messages : [];
+
+  return {
+    id: docSnap.id,
+    userId: typeof data.userId === 'string' ? data.userId : uid,
+    documentId: typeof data.documentId === 'string' ? data.documentId : targetDocId,
+    title: typeof data.title === 'string' ? data.title : 'AI Study Chat',
+    messages: rawMessages
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+      .map((m, idx) => ({
+        id: typeof m.id === 'string' ? m.id : `msg-${idx}`,
+        sender: m.sender === 'user' ? 'user' : 'ai',
+        text: typeof m.text === 'string' ? m.text : '',
+        timestamp: typeof m.timestamp === 'string' ? m.timestamp : '',
+        ...(Array.isArray(m.suggestedActions)
+          ? { suggestedActions: m.suggestedActions.map((s) => String(s)).filter(Boolean) }
+          : {}),
+      })),
+  };
+}
+
+export async function saveChatHistory(
+  uid: string,
+  documentId: string | null | undefined,
+  title: string,
+  messages: ChatHistoryEntry['messages'],
+  existingChatId?: string | null
+): Promise<string> {
+  if (!db) {
+    throw new Error('Firebase Firestore is not configured.');
+  }
+
+  const targetDocId = documentId && documentId.trim() ? documentId.trim() : GENERAL_CHAT_DOC_KEY;
+  const cleanMessages = sanitizeForFirestore(
+    messages.map((m) => ({
+      id: m.id,
+      sender: m.sender,
+      text: m.text,
+      timestamp: m.timestamp,
+      ...(m.suggestedActions && m.suggestedActions.length > 0
+        ? { suggestedActions: m.suggestedActions }
+        : {}),
+    }))
+  );
+
+  const basePayload = sanitizeForFirestore({
+    userId: uid,
+    documentId: targetDocId,
+    title: title.trim() || 'AI Study Chat',
+    messages: cleanMessages,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (existingChatId) {
+    await updateDoc(doc(db, COLLECTIONS.CHAT_HISTORY, existingChatId), basePayload);
+    return existingChatId;
+  }
+
+  const existing = await getChatHistoryByDocument(uid, targetDocId);
+  if (existing?.id) {
+    await updateDoc(doc(db, COLLECTIONS.CHAT_HISTORY, existing.id), basePayload);
+    return existing.id;
+  }
+
+  const newRef = await addDoc(collection(db, COLLECTIONS.CHAT_HISTORY), {
+    ...basePayload,
+    createdAt: serverTimestamp(),
+  });
+  return newRef.id;
+}
+
+export async function clearChatHistory(chatId: string): Promise<void> {
+  if (!db || !chatId) return;
+  await deleteDoc(doc(db, COLLECTIONS.CHAT_HISTORY, chatId));
+}

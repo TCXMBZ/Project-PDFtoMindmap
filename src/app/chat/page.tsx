@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, Suspense } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Send,
   Bot,
@@ -10,13 +12,22 @@ import {
   Copy,
   Check,
   Lightbulb,
-  Sparkles
+  Sparkles,
+  Loader2,
+  Upload,
+  AlertCircle,
+  MessageSquareText,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
-import { initialChatMessages, mockAiResponses } from '@/data/mockChat';
-import { mockDocuments } from '@/data/mockDocuments';
-import { ChatMessage } from '@/types';
+import type { ChatMessage, DocumentItem } from '@/types';
 import ConfirmModal from '@/components/ui/ConfirmModal';
+import { useAuth } from '@/hooks/useAuth';
+import {
+  getUserDocuments,
+  getChatHistoryByDocument,
+  saveChatHistory,
+  clearChatHistory,
+} from '@/lib/firestore';
 
 function renderFormattedText(text: string): React.ReactNode {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
@@ -32,77 +43,288 @@ function renderFormattedText(text: string): React.ReactNode {
   });
 }
 
-export default function ChatPage() {
-  const [messages, setMessages] = useState<ChatMessage[]>(initialChatMessages);
+function nowTimeThai(): string {
+  return (
+    new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.'
+  );
+}
+
+function buildWelcomeMessage(doc: DocumentItem | null): ChatMessage {
+  if (!doc) {
+    return {
+      id: 'welcome',
+      sender: 'ai',
+      text: 'สวัสดีครับ! ผมคือ **AI Study Assistant** ผู้ช่วยการเรียนของคุณ\n\nคุณสามารถเลือกเอกสารทางด้านซ้ายเพื่อให้ผมตอบคำถามอ้างอิงจากเนื้อหาจริง หรือพิมพ์คำถามด้านการเรียนทั่วไปได้เลยครับ',
+      timestamp: 'พร้อมสนทนา',
+      suggestedActions: [
+        'แนะนำวิธีสรุปบทเรียนให้จำได้แม่นยำ',
+        'เทคนิคการแบ่งหัวข้อสำหรับสร้าง Mind Map',
+      ],
+    };
+  }
+
+  const actions =
+    doc.topics && doc.topics.length > 0
+      ? [
+          'สรุปเนื้อหาทั้งหมดแบบกระชับ',
+          `อธิบายเรื่อง ${doc.topics[0]} แบบเข้าใจง่าย`,
+          ...(doc.topics[1] ? [`สรุปประเด็นสำคัญของ ${doc.topics[1]}`] : []),
+        ]
+      : [
+          'สรุปเนื้อหาทั้งหมดแบบกระชับ',
+          'คำสำคัญและแนวคิดหลักของเอกสารนี้คืออะไร',
+          'ช่วยออกคำถามทบทวนจากเอกสารนี้ 3 ข้อ',
+        ];
+
+  return {
+    id: `welcome-${doc.id}`,
+    sender: 'ai',
+    text: `สวัสดีครับ! ผมพร้อมตอบคำถามจากเอกสาร **${doc.name}** แล้ว\n\nสามารถถามเกี่ยวกับเนื้อหา คำศัพท์ หรือขอให้สรุปหัวข้อย่อยได้เลยครับ`,
+    timestamp: 'พร้อมสนทนา',
+    suggestedActions: actions.slice(0, 3),
+  };
+}
+
+function ChatContent() {
+  const searchParams = useSearchParams();
+  const initialDocParam = searchParams.get('docId');
+  const { user, loading: authLoading } = useAuth();
+
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [isLoadingDocs, setIsLoadingDocs] = useState(true);
+  const [selectedDocId, setSelectedDocId] = useState<string>('');
+  const [currentChatId, setCurrentChatId] = useState<string | null>(null);
+  const [isLoadingChat, setIsLoadingChat] = useState(false);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [selectedDocId, setSelectedDocId] = useState('doc-1');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [clearChatOpen, setClearChatOpen] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const msgCounterRef = useRef(1);
+  const selectedDocIdRef = useRef(selectedDocId);
 
-  const currentDoc = mockDocuments.find((d) => d.id === selectedDocId) || mockDocuments[0];
+  useEffect(() => {
+    selectedDocIdRef.current = selectedDocId;
+  }, [selectedDocId]);
 
-  const suggestedQuestions = [
-    'สรุปเนื้อหาทั้งหมดแบบกระชับ',
-    'อธิบายความแตกต่างของ Primary Key และ Foreign Key',
-    'อธิบายคำสั่ง SQL พื้นฐาน (SELECT, INSERT, UPDATE, DELETE)',
-    'ยกตัวอย่างการทำ Normalization 1NF - 3NF'
-  ];
+  const currentDoc = selectedDocId
+    ? documents.find((d) => d.id === selectedDocId) || null
+    : null;
 
-  const scrollToBottom = () => {
+  // 1. Load user's real documents from Firestore
+  useEffect(() => {
+    let active = true;
+    async function loadDocuments() {
+      if (authLoading) return;
+      if (!user) {
+        if (active) {
+          setDocuments([]);
+          setSelectedDocId('');
+          setIsLoadingDocs(false);
+        }
+        return;
+      }
+
+      setIsLoadingDocs(true);
+      try {
+        const docs = await getUserDocuments(user.uid);
+        if (!active) return;
+        setDocuments(docs);
+
+        if (initialDocParam && docs.some((d) => d.id === initialDocParam)) {
+          setSelectedDocId(initialDocParam);
+        } else if (docs.length > 0) {
+          setSelectedDocId(docs[0].id);
+        } else {
+          setSelectedDocId('');
+        }
+      } catch (err) {
+        console.error('[ChatPage] Failed to load documents:', err);
+        if (active) {
+          setErrorMsg('ไม่สามารถโหลดรายการเอกสารจาก Firestore ได้ กรุณาลองใหม่อีกครั้ง');
+        }
+      } finally {
+        if (active) setIsLoadingDocs(false);
+      }
+    }
+    loadDocuments();
+    return () => {
+      active = false;
+    };
+  }, [user, authLoading, initialDocParam]);
+
+  // 2. Load chat history for the selected document from Firestore
+  useEffect(() => {
+    let active = true;
+    async function loadHistory() {
+      if (isLoadingDocs || authLoading) return;
+      const docObj = selectedDocId
+        ? documents.find((d) => d.id === selectedDocId) || null
+        : null;
+
+      if (!user) {
+        if (active) {
+          setCurrentChatId(null);
+          setMessages([buildWelcomeMessage(docObj)]);
+        }
+        return;
+      }
+
+      setIsLoadingChat(true);
+      setErrorMsg('');
+      try {
+        const entry = await getChatHistoryByDocument(user.uid, selectedDocId || null);
+        if (!active) return;
+        if (entry && entry.messages.length > 0) {
+          setCurrentChatId(entry.id);
+          setMessages(entry.messages);
+        } else {
+          setCurrentChatId(entry?.id ?? null);
+          setMessages([buildWelcomeMessage(docObj)]);
+        }
+      } catch (err) {
+        console.error('[ChatPage] Failed to load chat history:', err);
+        if (active) {
+          setCurrentChatId(null);
+          setMessages([buildWelcomeMessage(docObj)]);
+        }
+      } finally {
+        if (active) setIsLoadingChat(false);
+      }
+    }
+    loadHistory();
+    return () => {
+      active = false;
+    };
+  }, [user, authLoading, isLoadingDocs, selectedDocId, documents]);
+
+  const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  }, []);
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, isTyping]);
+  }, [messages, isTyping, scrollToBottom]);
 
-  const handleSend = (textToSend?: string) => {
-    const text = (textToSend || inputText).trim();
+  const quickChips = currentDoc
+    ? [
+        'สรุปเนื้อหาทั้งหมดแบบกระชับ',
+        'คำสำคัญและประเด็นหลักคืออะไร',
+        'ออกคำถามทบทวน 3 ข้อ',
+      ]
+    : ['แนะนำวิธีสรุปบทเรียน', 'วิธีจัดโครงสร้าง Mind Map'];
+
+  const handleSend = async (textToSend?: string) => {
+    const text = (textToSend ?? inputText).trim();
     if (!text || isTyping) return;
 
-    const msgId = `msg-${msgCounterRef.current++}`;
+    setErrorMsg('');
+    const targetDocId = selectedDocId;
+    const targetDoc = currentDoc;
+
     const userMsg: ChatMessage = {
-      id: msgId,
+      id: `user-${Date.now()}`,
       sender: 'user',
-      text: text,
-      timestamp: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.'
+      text,
+      timestamp: nowTimeThai(),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const historyForApi = messages
+      .filter((m) => !m.id.startsWith('welcome'))
+      .slice(-10)
+      .map((m) => ({ sender: m.sender, text: m.text }));
+
+    const nextMessagesWithUser = [...messages, userMsg];
+    setMessages(nextMessagesWithUser);
     setInputText('');
     setIsTyping(true);
 
-    // Simulate smart AI response
-    setTimeout(() => {
-      let replyText = mockAiResponses[text];
-      if (!replyText) {
-        if (text.includes('สรุป')) {
-          replyText = mockAiResponses['สรุปเนื้อหาทั้งหมดแบบกระชับ'];
-        } else if (text.includes('Key') || text.includes('คีย์')) {
-          replyText = mockAiResponses['อธิบายความแตกต่างของ Primary Key และ Foreign Key'];
-        } else if (text.includes('SQL') || text.includes('คำสั่ง')) {
-          replyText = mockAiResponses['อธิบายคำสั่ง SQL พื้นฐาน (SELECT, INSERT, UPDATE, DELETE)'];
-        } else {
-          replyText = `จากเอกสาร **${currentDoc.name}** ในประเด็นเรื่อง "${text}":\n\nเนื้อหาหลักเน้นย้ำถึงหลักการจัดเก็บข้อมูลอย่างมีประสิทธิภาพ การควบคุมสิทธิ์ของผู้ใช้งาน และการใช้มาตรฐาน SQL ในการเรียกค้นข้อมูลที่มีเงื่อนไขซับซ้อน คุณสามารถสร้าง Mind Map เพื่อเชื่อมโยงเนื้อหานี้ได้ที่หน้า Mind Map Editor ครับ`;
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          documentContext: targetDoc
+            ? {
+                name: targetDoc.name,
+                overview: targetDoc.overview,
+                topics: targetDoc.topics,
+                keywords: targetDoc.keywords,
+                summary: targetDoc.summary,
+                extractedText: targetDoc.extractedText,
+              }
+            : null,
+          history: historyForApi,
+        }),
+      });
+
+      const rawText = await response.text();
+      let data: Record<string, unknown> | null = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          const preview = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+          throw new Error(
+            response.ok
+              ? 'เซิร์ฟเวอร์ตอบกลับรูปแบบข้อมูลไม่ถูกต้อง'
+              : `เซิร์ฟเวอร์เกิดข้อผิดพลาด (${response.status})${preview ? `: ${preview}` : ''}`
+          );
         }
       }
 
-      const aiMsgId = `msg-${msgCounterRef.current++}`;
+      if (!response.ok || !data || typeof data.reply !== 'string') {
+        throw new Error(
+          (typeof data?.error === 'string' && data.error) ||
+            'ไม่สามารถติดต่อ Gemini AI ได้ กรุณาลองใหม่อีกครั้ง'
+        );
+      }
+
+      const suggestedActions = Array.isArray(data.suggestedActions)
+        ? data.suggestedActions.map((s) => String(s).trim()).filter(Boolean).slice(0, 3)
+        : undefined;
+
       const aiMsg: ChatMessage = {
-        id: aiMsgId,
+        id: `ai-${Date.now()}`,
         sender: 'ai',
-        text: replyText,
-        timestamp: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.'
+        text: data.reply,
+        timestamp: nowTimeThai(),
+        ...(suggestedActions && suggestedActions.length > 0 ? { suggestedActions } : {}),
       };
 
-      setMessages((prev) => [...prev, aiMsg]);
+      const finalMessages = [...nextMessagesWithUser, aiMsg];
+      if (selectedDocIdRef.current === targetDocId) {
+        setMessages(finalMessages);
+      }
+
+      if (user) {
+        try {
+          const savedId = await saveChatHistory(
+            user.uid,
+            targetDocId || null,
+            targetDoc ? targetDoc.name : 'AI Study Chat (ทั่วไป)',
+            finalMessages,
+            selectedDocIdRef.current === targetDocId ? currentChatId : null
+          );
+          if (selectedDocIdRef.current === targetDocId) {
+            setCurrentChatId(savedId);
+          }
+        } catch (saveErr) {
+          console.warn('[ChatPage] Failed to persist chat history:', saveErr);
+        }
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งข้อความ กรุณาลองใหม่อีกครั้ง';
+      setErrorMsg(msg);
+    } finally {
       setIsTyping(false);
-    }, 900);
+    }
   };
 
   const handleCopy = (id: string, text: string) => {
@@ -115,9 +337,21 @@ export default function ChatPage() {
     setClearChatOpen(true);
   };
 
-  const confirmClearChat = () => {
-    setMessages(initialChatMessages);
+  const confirmClearChat = async () => {
+    const idToDelete = currentChatId;
     setClearChatOpen(false);
+    setMessages([buildWelcomeMessage(currentDoc)]);
+    setCurrentChatId(null);
+    setErrorMsg('');
+
+    if (idToDelete) {
+      try {
+        await clearChatHistory(idToDelete);
+      } catch (err) {
+        console.error('[ChatPage] Failed to clear chat history:', err);
+        setErrorMsg('ไม่สามารถล้างประวัติแชทบน Firestore ได้ กรุณาลองใหม่อีกครั้ง');
+      }
+    }
   };
 
   return (
@@ -132,43 +366,94 @@ export default function ChatPage() {
               </div>
               <div>
                 <h2 className="text-xs font-bold text-[var(--gw-text)]">เอกสารอ้างอิง</h2>
-                <p className="text-[11px] text-[var(--gw-text-muted)]">{mockDocuments.length} ไฟล์พร้อมสนทนา</p>
+                <p className="text-[11px] text-[var(--gw-text-muted)]">
+                  {isLoadingDocs ? 'กำลังโหลด...' : `${documents.length} ไฟล์พร้อมสนทนา`}
+                </p>
               </div>
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {mockDocuments.map((doc) => {
-              const isSelected = doc.id === selectedDocId;
-              return (
-                <button
-                  key={doc.id}
-                  type="button"
-                  onClick={() => setSelectedDocId(doc.id)}
-                  className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-[var(--gw-accent-soft)] border-[var(--gw-accent)] text-[var(--gw-text)]'
-                      : 'border-transparent hover:border-[var(--gw-border)] hover:bg-[var(--gw-accent-soft)]/30 text-[var(--gw-text-muted)]'
-                  }`}
+            {/* General Study Chat option */}
+            <button
+              type="button"
+              onClick={() => setSelectedDocId('')}
+              className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                selectedDocId === ''
+                  ? 'bg-[var(--gw-accent-soft)] border-[var(--gw-accent)] text-[var(--gw-text)]'
+                  : 'border-transparent hover:border-[var(--gw-border)] hover:bg-[var(--gw-accent-soft)]/30 text-[var(--gw-text-muted)]'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 mb-1">
+                <MessageSquareText className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                <span className="text-[10px] font-bold uppercase text-[var(--gw-accent)]">
+                  General
+                </span>
+              </div>
+              <p className="text-xs font-semibold text-[var(--gw-text)]">สนทนาทั่วไป (ไม่ผูกเอกสาร)</p>
+              <p className="text-[11px] text-[var(--gw-text-muted)] line-clamp-2 mt-0.5 leading-relaxed">
+                ถามคำถามด้านการเรียนหรือสรุปความรู้ทั่วไปได้ทันที
+              </p>
+            </button>
+
+            {isLoadingDocs ? (
+              <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-[var(--gw-text-muted)]">
+                <Loader2 className="w-5 h-5 animate-spin text-[var(--gw-accent)]" />
+                <span>กำลังโหลดเอกสารของคุณ...</span>
+              </div>
+            ) : documents.length === 0 ? (
+              <div className="p-4 rounded-xl border border-dashed border-[var(--gw-border-strong)] text-center space-y-2.5 mt-2">
+                <p className="text-xs font-semibold text-[var(--gw-text)]">ยังไม่มีเอกสารในคลัง</p>
+                <p className="text-[11px] text-[var(--gw-text-muted)] leading-relaxed">
+                  อัปโหลดไฟล์ PDF, DOCX หรือ TXT เพื่อถาม-ตอบจากเอกสารจริง
+                </p>
+                <Link
+                  href="/documents/upload"
+                  className="gw-button-primary inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-semibold"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--gw-accent-soft)] text-[var(--gw-accent)]">
-                      {doc.fileType}
-                    </span>
-                    <span className="text-[10px] text-[var(--gw-text-subtle)]">{doc.pageCount} หน้า</span>
-                  </div>
-                  <p className="text-xs font-semibold text-[var(--gw-text)] line-clamp-1">{doc.name}</p>
-                  <p className="text-[11px] text-[var(--gw-text-muted)] line-clamp-2 mt-0.5 leading-relaxed">
-                    {doc.overview}
-                  </p>
-                </button>
-              );
-            })}
+                  <Upload className="w-3.5 h-3.5" />
+                  อัปโหลดเอกสาร
+                </Link>
+              </div>
+            ) : (
+              documents.map((doc) => {
+                const isSelected = doc.id === selectedDocId;
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => setSelectedDocId(doc.id)}
+                    className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--gw-accent-soft)] border-[var(--gw-accent)] text-[var(--gw-text)]'
+                        : 'border-transparent hover:border-[var(--gw-border)] hover:bg-[var(--gw-accent-soft)]/30 text-[var(--gw-text-muted)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--gw-accent-soft)] text-[var(--gw-accent)]">
+                        {doc.fileType}
+                      </span>
+                      <span className="text-[10px] text-[var(--gw-text-subtle)]">
+                        {doc.pageCount} หน้า
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-[var(--gw-text)] line-clamp-1">
+                      {doc.name}
+                    </p>
+                    {doc.overview && (
+                      <p className="text-[11px] text-[var(--gw-text-muted)] line-clamp-2 mt-0.5 leading-relaxed">
+                        {doc.overview}
+                      </p>
+                    )}
+                  </button>
+                );
+              })
+            )}
           </div>
 
           <div className="p-3.5 border-t gw-divider text-[11px] text-[var(--gw-text-muted)] flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-[var(--gw-accent)] shrink-0" />
-            <span>AI จะตอบคำถามโดยอ้างอิงเนื้อหาจากเอกสารที่เลือก</span>
+            <span>ขับเคลื่อนด้วย Gemini AI และบันทึกประวัติบน Firestore</span>
           </div>
         </aside>
 
@@ -185,10 +470,12 @@ export default function ChatPage() {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm text-[var(--gw-text)] truncate">AI Study Assistant</span>
+                  <span className="font-bold text-sm text-[var(--gw-text)] truncate">
+                    AI Study Assistant
+                  </span>
                   <span className="gw-positive text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--gw-positive)] animate-pulse" />
-                    Active
+                    Gemini AI
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-[var(--gw-text-muted)] min-w-0">
@@ -198,10 +485,17 @@ export default function ChatPage() {
                     value={selectedDocId}
                     onChange={(e) => setSelectedDocId(e.target.value)}
                     aria-label="เลือกเอกสารอ้างอิง"
-                    className="w-full max-w-[160px] sm:max-w-xs font-semibold text-[var(--gw-text)] bg-transparent hover:text-[var(--gw-accent)] cursor-pointer focus:outline-none truncate"
+                    className="w-full max-w-[180px] sm:max-w-xs font-semibold text-[var(--gw-text)] bg-transparent hover:text-[var(--gw-accent)] cursor-pointer focus:outline-none truncate"
                   >
-                    {mockDocuments.map((doc) => (
-                      <option key={doc.id} value={doc.id} className="bg-[var(--gw-bg)] text-[var(--gw-text)]">
+                    <option value="" className="bg-[var(--gw-bg)] text-[var(--gw-text)]">
+                      สนทนาทั่วไป (ไม่ผูกเอกสาร)
+                    </option>
+                    {documents.map((doc) => (
+                      <option
+                        key={doc.id}
+                        value={doc.id}
+                        className="bg-[var(--gw-bg)] text-[var(--gw-text)]"
+                      >
                         {doc.name} ({doc.pageCount} หน้า)
                       </option>
                     ))}
@@ -224,82 +518,96 @@ export default function ChatPage() {
 
           {/* Message Area */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-            {messages.map((msg) => {
-              const isAi = msg.sender === 'ai';
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex gap-3 sm:gap-4 ${isAi ? 'items-start' : 'items-start flex-row-reverse'}`}
-                >
-                  {/* Avatar */}
+            {isLoadingChat ? (
+              <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-[var(--gw-text-muted)] py-12">
+                <Loader2 className="w-6 h-6 animate-spin text-[var(--gw-accent)]" />
+                <span>กำลังโหลดประวัติการสนทนา...</span>
+              </div>
+            ) : (
+              messages.map((msg) => {
+                const isAi = msg.sender === 'ai';
+                return (
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white shadow-xs ${
-                      isAi ? 'bg-[var(--gw-accent)]' : 'bg-slate-700'
+                    key={msg.id}
+                    className={`flex gap-3 sm:gap-4 ${
+                      isAi ? 'items-start' : 'items-start flex-row-reverse'
                     }`}
                   >
-                    {isAi ? <Bot className="w-5 h-5" /> : <User className="w-5 h-5" />}
-                  </div>
-
-                  {/* Bubble Container */}
-                  <div className={`max-w-[85%] sm:max-w-[78%] space-y-1.5 ${isAi ? '' : 'text-right'}`}>
+                    {/* Avatar */}
                     <div
-                      className={`p-4 sm:p-5 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line text-left ${
-                        isAi
-                          ? 'gw-glass text-[var(--gw-text)]'
-                          : 'bg-[var(--gw-accent)] text-white shadow-sm'
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white shadow-xs ${
+                        isAi ? 'bg-[var(--gw-accent)]' : 'bg-slate-700'
                       }`}
                     >
-                      {renderFormattedText(msg.text)}
+                      {isAi ? <Bot className="w-5 h-5" /> : <User className="w-5 h-5" />}
                     </div>
 
-                    {/* Timestamp & copy */}
+                    {/* Bubble Container */}
                     <div
-                      className={`flex items-center gap-2 text-[10px] text-[var(--gw-text-muted)] px-1 ${
-                        isAi ? 'justify-start' : 'justify-end'
+                      className={`max-w-[85%] sm:max-w-[78%] space-y-1.5 ${
+                        isAi ? '' : 'text-right'
                       }`}
                     >
-                      <span>{msg.timestamp}</span>
-                      {isAi && (
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(msg.id, msg.text)}
-                          className="hover:text-[var(--gw-accent)] flex items-center gap-1 cursor-pointer"
-                        >
-                          {copiedId === msg.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-[var(--gw-positive)]" />
-                              <span>คัดลอกแล้ว</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>คัดลอก</span>
-                            </>
-                          )}
-                        </button>
+                      <div
+                        className={`p-4 sm:p-5 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line text-left ${
+                          isAi
+                            ? 'gw-glass text-[var(--gw-text)]'
+                            : 'bg-[var(--gw-accent)] text-white shadow-sm'
+                        }`}
+                      >
+                        {renderFormattedText(msg.text)}
+                      </div>
+
+                      {/* Timestamp & copy */}
+                      <div
+                        className={`flex items-center gap-2 text-[10px] text-[var(--gw-text-muted)] px-1 ${
+                          isAi ? 'justify-start' : 'justify-end'
+                        }`}
+                      >
+                        <span>{msg.timestamp}</span>
+                        {isAi && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(msg.id, msg.text)}
+                            className="hover:text-[var(--gw-accent)] flex items-center gap-1 cursor-pointer"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-[var(--gw-positive)]" />
+                                <span>คัดลอกแล้ว</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>คัดลอก</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Suggested action buttons */}
+                      {msg.suggestedActions && msg.suggestedActions.length > 0 && (
+                        <div className="mt-3 pt-2 flex flex-wrap gap-1.5 text-left">
+                          {msg.suggestedActions.map((action, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => handleSend(action)}
+                              disabled={isTyping}
+                              className="gw-badge px-3 py-1.5 rounded-xl hover:bg-[var(--gw-accent)] hover:text-white text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                              <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                              <span>{action}</span>
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
-
-                    {/* Suggested action buttons for initial message */}
-                    {msg.suggestedActions && msg.suggestedActions.length > 0 && (
-                      <div className="mt-3 pt-2 flex flex-wrap gap-1.5 text-left">
-                        {msg.suggestedActions.map((action, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => handleSend(action)}
-                            className="gw-badge px-3 py-1.5 rounded-xl hover:bg-[var(--gw-accent)] hover:text-white text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Lightbulb className="w-3.5 h-3.5" />
-                            {action}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
 
             {/* Typing Indicator */}
             {isTyping && (
@@ -311,20 +619,32 @@ export default function ChatPage() {
                   <span className="w-2 h-2 rounded-full bg-[var(--gw-accent)] animate-bounce" />
                   <span className="w-2 h-2 rounded-full bg-[var(--gw-accent)] animate-bounce [animation-delay:0.2s]" />
                   <span className="w-2 h-2 rounded-full bg-[var(--gw-accent)] animate-bounce [animation-delay:0.4s]" />
-                  <span className="text-xs text-[var(--gw-text-muted)] ml-1">AI กำลังวิเคราะห์เอกสาร...</span>
+                  <span className="text-xs text-[var(--gw-text-muted)] ml-1">
+                    Gemini AI กำลังคิดคำตอบ...
+                  </span>
                 </div>
+              </div>
+            )}
+
+            {/* Error Banner */}
+            {errorMsg && (
+              <div className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-500">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{errorMsg}</span>
               </div>
             )}
 
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Suggested questions chips above input (shown after conversation starts to avoid duplicating welcome chips) */}
+          {/* Quick suggested questions chips above input */}
           {messages.length > 1 && (
             <div className="px-4 sm:px-6 pb-2">
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                <span className="text-[11px] font-semibold text-[var(--gw-text-muted)] shrink-0">ถามด่วน:</span>
-                {suggestedQuestions.map((q, i) => (
+                <span className="text-[11px] font-semibold text-[var(--gw-text-muted)] shrink-0">
+                  ถามด่วน:
+                </span>
+                {quickChips.map((q, i) => (
                   <button
                     key={i}
                     type="button"
@@ -355,7 +675,11 @@ export default function ChatPage() {
                 <input
                   ref={inputRef}
                   type="text"
-                  placeholder="พิมพ์คำถามเกี่ยวกับเอกสารนี้ หรือขอให้ AI สรุปหัวข้อย่อย..."
+                  placeholder={
+                    currentDoc
+                      ? `ถามคำถามเกี่ยวกับ "${currentDoc.name}"...`
+                      : 'พิมพ์คำถามด้านการเรียนหรือขอให้ AI สรุปหัวข้อ...'
+                  }
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   disabled={isTyping}
@@ -387,9 +711,23 @@ export default function ChatPage() {
         mode="confirm"
         variant="danger"
         title="ยืนยันการล้างประวัติการสนทนา"
-        message="คุณต้องการล้างข้อความสนทนาทั้งหมดในหน้านี้ใช่หรือไม่? ข้อความจะถูกรีเซ็ตกลับเป็นข้อความเริ่มต้น"
+        message="คุณต้องการลบประวัติการสนทนาทั้งหมดของห้องนี้จาก Cloud Firestore ใช่หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้"
         confirmText="ล้างประวัติแชท"
       />
     </AppLayout>
+  );
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center text-xs text-[var(--gw-text-muted)]">
+          กำลังโหลดหน้า AI Chat...
+        </div>
+      }
+    >
+      <ChatContent />
+    </Suspense>
   );
 }

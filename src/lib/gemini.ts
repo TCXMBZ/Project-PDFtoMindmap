@@ -384,10 +384,39 @@ ${truncated}
 """`;
 }
 
-export async function analyzeDocumentWithGemini(
-  extractedText: string,
-  fileName: string
-): Promise<DocumentAnalysisResult> {
+export interface ChatDocumentContext {
+  name?: string;
+  overview?: string;
+  topics?: string[];
+  keywords?: string[];
+  summary?: string[];
+  extractedText?: string;
+}
+
+export interface ChatHistoryMessageInput {
+  sender: 'user' | 'ai';
+  text: string;
+}
+
+export interface ChatWithDocumentInput {
+  message: string;
+  documentContext?: ChatDocumentContext | null;
+  history?: ChatHistoryMessageInput[];
+}
+
+export interface ChatWithDocumentResult {
+  reply: string;
+  suggestedActions: string[];
+  modelUsed: string;
+}
+
+const MAX_CHAT_DOC_CHARS = 18_000;
+const MAX_CHAT_HISTORY = 10;
+
+async function runWithGeminiPool<T>(
+  execute: (ai: GoogleGenAI, model: string) => Promise<T>,
+  errorContext: string
+): Promise<T> {
   const keys = getConfiguredGeminiKeys();
   if (keys.length === 0) {
     throw new Error(
@@ -396,9 +425,6 @@ export async function analyzeDocumentWithGemini(
   }
 
   const state = getPoolState();
-  const prompt = buildAnalysisPrompt(extractedText, fileName);
-  const baseName = fileName.replace(/\.[^.]+$/, '') || fileName;
-
   let lastError: unknown = null;
   let allRateLimited = true;
 
@@ -408,53 +434,7 @@ export async function analyzeDocumentWithGemini(
     for (const apiKey of candidateKeys) {
       try {
         const ai = new GoogleGenAI({ apiKey });
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            responseMimeType: 'application/json',
-            temperature: 0.3,
-          },
-        });
-
-        const rawText = response.text;
-        if (!rawText || !rawText.trim()) {
-          throw new Error('Gemini API ตอบกลับข้อความว่างเปล่า');
-        }
-
-        const parsed = extractJsonObject(rawText);
-        const mindmap = buildMindMapGraph(parsed, baseName);
-
-        const overview =
-          (parsed.overview || '').trim() ||
-          `สรุปเนื้อหาหลักจากเอกสาร ${fileName} โดยครอบคลุมประเด็นสำคัญที่เกี่ยวข้องทั้งหมด`;
-
-        const topics =
-          Array.isArray(parsed.topics) && parsed.topics.length > 0
-            ? parsed.topics.map((t) => String(t).trim()).filter(Boolean).slice(0, 8)
-            : (parsed.branches || [])
-                .map((b) => String(b.label || '').trim())
-                .filter(Boolean)
-                .slice(0, 8);
-
-        const keywords =
-          Array.isArray(parsed.keywords) && parsed.keywords.length > 0
-            ? parsed.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 12)
-            : topics.slice(0, 6);
-
-        const summary =
-          Array.isArray(parsed.summary) && parsed.summary.length > 0
-            ? parsed.summary.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
-            : [overview];
-
-        return {
-          overview,
-          topics,
-          keywords,
-          summary,
-          mindmap,
-          modelUsed: model,
-        };
+        return await execute(ai, model);
       } catch (err) {
         lastError = err;
         const fp = getKeyFingerprint(apiKey);
@@ -473,7 +453,6 @@ export async function analyzeDocumentWithGemini(
           );
           continue;
         }
-        // Non-rotatable error (e.g. bad JSON or prompt issue) - stop retrying keys on this error unless model fails
         console.warn(`[Gemini Pool] Error on ${model} with key ${fp}:`, err);
         break;
       }
@@ -487,5 +466,185 @@ export async function analyzeDocumentWithGemini(
   }
 
   const detail = lastError instanceof Error ? lastError.message : 'เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ';
-  throw new Error(`ไม่สามารถวิเคราะห์เอกสารด้วย Gemini AI ได้ในขณะนี้ (${detail})`);
+  throw new Error(`${errorContext} (${detail})`);
+}
+
+export async function analyzeDocumentWithGemini(
+  extractedText: string,
+  fileName: string
+): Promise<DocumentAnalysisResult> {
+  const prompt = buildAnalysisPrompt(extractedText, fileName);
+  const baseName = fileName.replace(/\.[^.]+$/, '') || fileName;
+
+  return runWithGeminiPool(async (ai, model) => {
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0.3,
+      },
+    });
+
+    const rawText = response.text;
+    if (!rawText || !rawText.trim()) {
+      throw new Error('Gemini API ตอบกลับข้อความว่างเปล่า');
+    }
+
+    const parsed = extractJsonObject(rawText);
+    const mindmap = buildMindMapGraph(parsed, baseName);
+
+    const overview =
+      (parsed.overview || '').trim() ||
+      `สรุปเนื้อหาหลักจากเอกสาร ${fileName} โดยครอบคลุมประเด็นสำคัญที่เกี่ยวข้องทั้งหมด`;
+
+    const topics =
+      Array.isArray(parsed.topics) && parsed.topics.length > 0
+        ? parsed.topics.map((t) => String(t).trim()).filter(Boolean).slice(0, 8)
+        : (parsed.branches || [])
+            .map((b) => String(b.label || '').trim())
+            .filter(Boolean)
+            .slice(0, 8);
+
+    const keywords =
+      Array.isArray(parsed.keywords) && parsed.keywords.length > 0
+        ? parsed.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 12)
+        : topics.slice(0, 6);
+
+    const summary =
+      Array.isArray(parsed.summary) && parsed.summary.length > 0
+        ? parsed.summary.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
+        : [overview];
+
+    return {
+      overview,
+      topics,
+      keywords,
+      summary,
+      mindmap,
+      modelUsed: model,
+    };
+  }, 'ไม่สามารถวิเคราะห์เอกสารด้วย Gemini AI ได้ในขณะนี้');
+}
+
+function buildChatPrompt(input: ChatWithDocumentInput): string {
+  const docCtx = input.documentContext;
+  const hasDoc = Boolean(
+    docCtx &&
+      (docCtx.name ||
+        docCtx.overview ||
+        docCtx.extractedText ||
+        (docCtx.summary && docCtx.summary.length > 0))
+  );
+
+  const docParts: string[] = [];
+  if (hasDoc && docCtx) {
+    if (docCtx.name) docParts.push(`ชื่อเอกสาร: ${docCtx.name}`);
+    if (docCtx.overview) docParts.push(`ภาพรวม: ${docCtx.overview}`);
+    if (docCtx.topics && docCtx.topics.length > 0) {
+      docParts.push(`หัวข้อหลัก: ${docCtx.topics.slice(0, 10).join(', ')}`);
+    }
+    if (docCtx.keywords && docCtx.keywords.length > 0) {
+      docParts.push(`คำสำคัญ: ${docCtx.keywords.slice(0, 15).join(', ')}`);
+    }
+    if (docCtx.summary && docCtx.summary.length > 0) {
+      docParts.push(
+        `ประเด็นสรุป:\n${docCtx.summary
+          .slice(0, 10)
+          .map((s) => `- ${s}`)
+          .join('\n')}`
+      );
+    }
+    if (docCtx.extractedText && docCtx.extractedText.trim()) {
+      const clipped =
+        docCtx.extractedText.length > MAX_CHAT_DOC_CHARS
+          ? `${docCtx.extractedText.slice(0, MAX_CHAT_DOC_CHARS)}\n[...ตัดข้อความส่วนที่เหลือเพื่อประหยัดบริบท...]`
+          : docCtx.extractedText;
+      docParts.push(`เนื้อหาเต็มจากเอกสาร:\n"""\n${clipped}\n"""`);
+    }
+  }
+
+  const recentHistory = Array.isArray(input.history)
+    ? input.history.slice(-MAX_CHAT_HISTORY)
+    : [];
+
+  const historyText =
+    recentHistory.length > 0
+      ? recentHistory
+          .map((m) => `${m.sender === 'user' ? 'ผู้ใช้' : 'AI'}: ${m.text.slice(0, 1200)}`)
+          .join('\n')
+      : 'ยังไม่มีประวัติการสนทนาก่อนหน้า';
+
+  return `คุณคือ "AI Study Assistant" ผู้ช่วยการเรียนสำหรับนักเรียน นักศึกษา และนักวิจัยในแอปพลิเคชัน MindMap AI
+จงตอบคำถามของผู้ใช้เป็นภาษาไทยที่ชัดเจน กระชับ อ่านง่าย (สามารถใช้ **ตัวหนา** เน้นคำสำคัญ และแบ่งข้อเป็น bullet ได้)
+
+ข้อกำหนดสำคัญ:
+1. ${
+    hasDoc
+      ? 'ให้ตอบคำถามโดยอ้างอิงเนื้อหาจากเอกสารที่แนบมาด้านล่างเป็นหลัก หากคำถามอยู่นอกเหนือจากเนื้อหาในเอกสาร ให้แจ้งผู้ใช้อย่างสุภาพว่าไม่มีข้อมูลนี้ระบุโดยตรงในเอกสาร และช่วยอธิบายความรู้ทั่วไปเพิ่มเติมอย่างกระชับได้'
+      : 'ขณะนี้ผู้ใช้ไม่ได้เลือกเอกสารอ้างอิง ให้ช่วยตอบคำถามด้านการเรียนและสรุปความรู้ทั่วไปอย่างชัดเจนและกระชับ'
+  }
+2. เสนอคำถามแนะนำต่อยอด (suggestedActions) จำนวน 2 ถึง 3 ข้อ ที่สั้น กระชับ และเกี่ยวข้องกับบทสนทนาหรือเอกสารนี้
+3. ตอบกลับเป็น JSON Object ที่ถูกต้องเท่านั้น (ห้ามมีข้อความอื่นนอก JSON) ตามรูปแบบนี้:
+{
+  "reply": "คำตอบภาษาไทย...",
+  "suggestedActions": ["คำถามแนะนำ 1", "คำถามแนะนำ 2", "คำถามแนะนำ 3"]
+}
+
+${hasDoc ? `บริบทเอกสารอ้างอิง:\n${docParts.join('\n\n')}\n\n` : ''}ประวัติการสนทนาล่าสุด:
+${historyText}
+
+คำถามล่าสุดของผู้ใช้:
+"${input.message.trim()}"`;
+}
+
+export async function chatWithDocumentGemini(
+  input: ChatWithDocumentInput
+): Promise<ChatWithDocumentResult> {
+  const prompt = buildChatPrompt(input);
+
+  return runWithGeminiPool(async (ai, model) => {
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0.4,
+      },
+    });
+
+    const rawText = response.text;
+    if (!rawText || !rawText.trim()) {
+      throw new Error('Gemini API ตอบกลับข้อความว่างเปล่า');
+    }
+
+    let reply = '';
+    let suggestedActions: string[] = [];
+
+    try {
+      const parsed = extractJsonObject(rawText) as unknown as {
+        reply?: string;
+        suggestedActions?: unknown[];
+      };
+      reply = typeof parsed.reply === 'string' ? parsed.reply.trim() : '';
+      if (Array.isArray(parsed.suggestedActions)) {
+        suggestedActions = parsed.suggestedActions
+          .map((item) => String(item).trim())
+          .filter(Boolean)
+          .slice(0, 3);
+      }
+    } catch {
+      reply = rawText.trim();
+    }
+
+    if (!reply) {
+      throw new Error('Gemini API ไม่ได้ส่งข้อความคำตอบกลับมา');
+    }
+
+    return {
+      reply,
+      suggestedActions,
+      modelUsed: model,
+    };
+  }, 'ไม่สามารถถาม-ตอบกับ Gemini AI ได้ในขณะนี้');
 }

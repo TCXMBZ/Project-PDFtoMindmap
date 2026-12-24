@@ -22,8 +22,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { mockUser, mockNotifications } from '@/data/mockUser';
-import { mockDocuments } from '@/data/mockDocuments';
-import { mockMindMapsList } from '@/data/mockMindMaps';
+import { getUserDocuments, getUserMindMaps } from '@/lib/firestore';
+import type { DocumentItem, MindMapItem } from '@/types';
 import { useAuth } from '@/hooks/useAuth';
 import {
   GLASS_LIMITS,
@@ -80,12 +80,35 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
     }
   };
 
-  // Search state
+  // Search state (loaded from user's real Firestore data)
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [userDocs, setUserDocs] = useState<DocumentItem[]>([]);
+  const [userMindMaps, setUserMindMaps] = useState<MindMapItem[]>([]);
   const searchRef = useRef<HTMLDivElement>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setUserDocs([]);
+      setUserMindMaps([]);
+      return;
+    }
+    let active = true;
+    Promise.all([getUserDocuments(user.uid), getUserMindMaps(user.uid)])
+      .then(([docs, maps]) => {
+        if (!active) return;
+        setUserDocs(docs);
+        setUserMindMaps(maps);
+      })
+      .catch((err) => {
+        console.warn('[Topbar] Failed to load searchable items:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
 
   // Glass appearance popover state
   const glassPopoverRef = useRef<HTMLDivElement>(null);
@@ -138,12 +161,17 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
     };
   }, [setNotificationsOpen, setSettingsOpen]);
 
-  // Filtered search results
-  const filteredDocs = searchQuery.trim()
-    ? mockDocuments.filter((d) => d.name.toLowerCase().includes(searchQuery.toLowerCase()))
+  // Filtered search results (real user Firestore data)
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredDocs = normalizedQuery
+    ? userDocs.filter((d) => d.name.toLowerCase().includes(normalizedQuery))
     : [];
-  const filteredMindMaps = searchQuery.trim()
-    ? mockMindMapsList.filter((m) => m.title.toLowerCase().includes(searchQuery.toLowerCase()))
+  const filteredMindMaps = normalizedQuery
+    ? userMindMaps.filter(
+        (m) =>
+          m.title.toLowerCase().includes(normalizedQuery) ||
+          m.documentName.toLowerCase().includes(normalizedQuery)
+      )
     : [];
 
   const unreadCount = notifications.filter((n) => !n.read).length;
