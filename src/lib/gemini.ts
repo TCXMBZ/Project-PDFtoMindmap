@@ -37,10 +37,11 @@ interface RawGeminiPayload {
 }
 
 const MODELS = [
+  'gemini-helium',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
 ] as const;
 const COOLDOWN_MS = 60_000;
 const MAX_INPUT_CHARS = 32_000;
@@ -100,7 +101,7 @@ function isRotatableError(error: unknown): boolean {
   if (!error) return false;
   const errObj = error as { status?: number; code?: number; message?: string };
   const status = Number(errObj.status ?? errObj.code ?? 0);
-  if (status === 429 || status === 401 || status === 403 || status === 503) {
+  if (status === 429 || status === 401 || status === 403) {
     return true;
   }
   const msg = String(errObj.message || error).toUpperCase();
@@ -114,6 +115,20 @@ function isRotatableError(error: unknown): boolean {
     msg.includes('API_KEY_INVALID') ||
     msg.includes('PERMISSION_DENIED') ||
     msg.includes('UNAUTHENTICATED')
+  );
+}
+
+function isModelOverloadedError(error: unknown): boolean {
+  if (!error) return false;
+  const errObj = error as { status?: number; code?: number; message?: string };
+  const status = Number(errObj.status ?? errObj.code ?? 0);
+  if (status === 503) return true;
+  const msg = String(errObj.message || error).toUpperCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('OVERLOADED') ||
+    msg.includes('HIGH DEMAND')
   );
 }
 
@@ -443,6 +458,12 @@ async function runWithGeminiPool<T>(
         }
         if (isModelNotFoundError(err)) {
           console.warn(`[Gemini Pool] Model ${model} unavailable for key ${fp}, falling back to next model.`);
+          break;
+        }
+        if (isModelOverloadedError(err)) {
+          console.warn(
+            `[Gemini Pool] Model ${model} overloaded (503/high demand), falling back to next model without key cooldown.`
+          );
           break;
         }
         if (isRotatableError(err)) {
