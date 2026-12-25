@@ -20,6 +20,8 @@ import {
   LayoutGrid,
   Shuffle,
   PaintBucket,
+  ImagePlus,
+  Minimize2,
   RotateCcw,
   Check,
   Sun,
@@ -61,6 +63,9 @@ interface MindMapToolbarProps {
   canvasBgPattern?: CanvasBgPattern;
   onCanvasBgColorChange?: (color: string) => void;
   onCanvasBgPatternChange?: (pattern: CanvasBgPattern) => void;
+  onAddImage?: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   readOnly?: boolean;
   canShare?: boolean;
 }
@@ -88,6 +93,9 @@ export default function MindMapToolbar({
   canvasBgPattern = DEFAULT_CANVAS_BG_PATTERN,
   onCanvasBgColorChange,
   onCanvasBgPatternChange,
+  onAddImage,
+  isFullscreen = false,
+  onToggleFullscreen,
   readOnly = false,
   canShare = true,
 }: MindMapToolbarProps) {
@@ -427,6 +435,20 @@ export default function MindMapToolbar({
           </div>
         )}
 
+        {/* Add Image button */}
+        {!readOnly && onAddImage && (
+          <button
+            type="button"
+            onClick={onAddImage}
+            className="gw-button min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            title="เพิ่มรูปภาพลงบน Canvas (หรือกด Ctrl+V วางรูป)"
+            aria-label="เพิ่มรูปภาพ"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-sky-500" />
+            <span className="hidden sm:inline">เพิ่มรูป</span>
+          </button>
+        )}
+
         {/* AI Generate Mind Map button */}
         {!readOnly && (
           <button
@@ -439,6 +461,23 @@ export default function MindMapToolbar({
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">{isAiGenerating ? 'กำลังวิเคราะห์...' : 'AI Generate'}</span>
             <span className="sm:hidden">{isAiGenerating ? '...' : 'AI'}</span>
+          </button>
+        )}
+
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="gw-button min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            title={isFullscreen ? 'ออกจากโหมดนำเสนอเต็มจอ (Esc)' : 'โหมดนำเสนอเต็มจอ'}
+            aria-label={isFullscreen ? 'ออกจากโหมดเต็มจอ' : 'เปิดโหมดเต็มจอ'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+            )}
+            <span className="hidden xl:inline">{isFullscreen ? 'ออกเต็มจอ' : 'เต็มจอ'}</span>
           </button>
         )}
 

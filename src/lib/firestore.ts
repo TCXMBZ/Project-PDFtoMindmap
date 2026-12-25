@@ -721,8 +721,14 @@ export async function updateMindMap(
       delete nodeData.onUpdateNode;
       delete nodeData.onDuplicateNode;
       delete nodeData.onDeleteNode;
+      delete nodeData.onExpandNode;
+      delete nodeData.onToggleCollapse;
+      delete nodeData.onAttachImage;
       delete nodeData.readOnly;
       delete nodeData.hideToolbar;
+      delete nodeData.hasChildren;
+      delete nodeData.hiddenCount;
+      delete nodeData.isExpanding;
       return sanitizeForFirestore({
         id: node.id,
         type: node.type || 'custom',

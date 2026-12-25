@@ -222,8 +222,16 @@ export function estimateNodeSize(node: Node): NodeSize {
 
   const titleHeight = labelLines * (fontSizePx * 1.48);
   const descHeight = descLines > 0 ? 6 + descLines * 17 : 0;
-  const minH = level === 'root' ? 88 : level === 'branch' ? 78 : 68;
-  const estimatedHeight = Math.round(Math.max(minH, 34 + titleHeight + descHeight));
+  const hasImage = Boolean(data.imageUrl);
+  const minH = hasImage
+    ? (data.isImageNode ? 170 : 190)
+    : level === 'root'
+      ? 88
+      : level === 'branch'
+        ? 78
+        : 68;
+  const imageExtraH = hasImage && !data.isImageNode ? 120 : 0;
+  const estimatedHeight = Math.round(Math.max(minH, 34 + titleHeight + descHeight + imageExtraH));
 
   return {
     width,

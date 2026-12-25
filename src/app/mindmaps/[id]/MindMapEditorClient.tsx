@@ -22,7 +22,7 @@ import {
   BackgroundVariant,
   ReactFlowInstance,
 } from '@xyflow/react';
-import { AlertCircle, Loader2, ArrowLeft } from 'lucide-react';
+import { AlertCircle, Loader2, ArrowLeft, Maximize2, Minimize2, ChevronDown } from 'lucide-react';
 import CustomNode from '@/components/mindmap/CustomNode';
 import MindMapToolbar, { type SaveStatus } from '@/components/mindmap/MindMapToolbar';
 import MindMapLeftPanel from '@/components/mindmap/MindMapLeftPanel';
@@ -30,6 +30,9 @@ import MindMapRightPanel from '@/components/mindmap/MindMapRightPanel';
 import ExportModal from '@/components/mindmap/ExportModal';
 import ShareModal from '@/components/mindmap/ShareModal';
 import BulkStyleToolbar from '@/components/mindmap/BulkStyleToolbar';
+import MindMapContextMenu, {
+  type ContextMenuState,
+} from '@/components/mindmap/MindMapContextMenu';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { initialMindMapData } from '@/data/mockMindMaps';
 import { useAuth } from '@/hooks/useAuth';
@@ -57,6 +60,14 @@ import {
   getCanvasGridColor,
   type CanvasBgPattern,
 } from '@/lib/mindmapStyles';
+import {
+  FIRESTORE_DOC_MAX_BYTES,
+  FIRESTORE_DOC_WARN_BYTES,
+  compressImageToDataUrl,
+  estimateMindMapPayloadBytes,
+  formatBytesCompact,
+  isSupportedImageFile,
+} from '@/lib/imageUpload';
 
 interface MindMapEditorClientProps {
   id: string;
@@ -165,6 +176,23 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   );
   const [themeToast, setThemeToast] = useState<string | null>(null);
   const themeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Pro Editor features state
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [expandingNodeId, setExpandingNodeId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const imageTargetRef = useRef<{
+    nodeId: string | null;
+    position?: { x: number; y: number };
+  }>({ nodeId: null });
+  const editorRootRef = useRef<HTMLDivElement>(null);
+
+  const showToast = useCallback((msg: string, durationMs = 2800) => {
+    setThemeToast(msg);
+    if (themeToastTimerRef.current) clearTimeout(themeToastTimerRef.current);
+    themeToastTimerRef.current = setTimeout(() => setThemeToast(null), durationMs);
+  }, []);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
@@ -1138,41 +1166,546 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     [handleUpdateNode]
   );
 
+  // --- Pro Feature 1: Image Upload, Attach & Clipboard Paste (Ctrl+V) ---
+  const applyImageFileToCanvas = useCallback(
+    async (
+      file: File | Blob,
+      targetNodeId: string | null,
+      flowPosition?: { x: number; y: number }
+    ) => {
+      if (isReadOnly) return;
+      try {
+        showToast('กำลังย่อขนาดรูปภาพให้เหมาะกับแคนวาส...', 4000);
+        const compressed = await compressImageToDataUrl(file);
+        const currentNodes = nodesRef.current;
+        const currentEdges = edgesRef.current;
+
+        const currentSize = estimateMindMapPayloadBytes(currentNodes, currentEdges);
+        const projectedSize = currentSize + compressed.sizeBytes + 400;
+
+        if (projectedSize > FIRESTORE_DOC_MAX_BYTES) {
+          showToast(
+            `ไม่สามารถเพิ่มรูปได้ ขนาดแผนผังรวม (${formatBytesCompact(projectedSize)}) เกินขีดจำกัด Firestore 1 MB`,
+            4500
+          );
+          return;
+        }
+
+        pushHistory(currentNodes, currentEdges);
+
+        if (targetNodeId) {
+          setNodes((nds) =>
+            nds.map((node) => {
+              if (node.id !== targetNodeId) return node;
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  imageUrl: compressed.dataUrl,
+                },
+              };
+            })
+          );
+        } else {
+          const newId = `img-${Date.now()}`;
+          const centerPos = flowPosition
+            ? {
+                x: Math.round(flowPosition.x / 12) * 12,
+                y: Math.round(flowPosition.y / 12) * 12,
+              }
+            : reactFlowInstance.current
+              ? (() => {
+                  const vp = reactFlowInstance.current.getViewport();
+                  return {
+                    x: Math.round((-vp.x + 420) / Math.max(0.2, vp.zoom) / 12) * 12,
+                    y: Math.round((-vp.y + 220) / Math.max(0.2, vp.zoom) / 12) * 12,
+                  };
+                })()
+              : { x: 240, y: 120 };
+
+          const aspectW = Math.min(280, Math.max(200, Math.round(compressed.width * 0.48)));
+          const newNode: Node = {
+            id: newId,
+            type: 'custom',
+            selected: true,
+            position: centerPos,
+            width: aspectW,
+            style: { width: aspectW },
+            data: {
+              label: 'รูปภาพประกอบ',
+              description: '',
+              level: 'subtopic',
+              color: '#ffffff',
+              borderColor: '#cbd5e1',
+              borderStyle: 'solid',
+              shape: 'rounded',
+              imageUrl: compressed.dataUrl,
+              isImageNode: true,
+            },
+          };
+
+          setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), newNode]);
+          setSelectedNodeId(newId);
+          setSelectedEdgeId(null);
+        }
+
+        markDirty();
+
+        if (projectedSize > FIRESTORE_DOC_WARN_BYTES) {
+          showToast(
+            `เพิ่มรูปสำเร็จ (${formatBytesCompact(compressed.sizeBytes)}) • เตือน: ขนาดรวมใกล้เต็ม 1 MB (${formatBytesCompact(projectedSize)})`,
+            4500
+          );
+        } else {
+          showToast(`เพิ่มรูปภาพเรียบร้อย (${formatBytesCompact(compressed.sizeBytes)})`, 2400);
+        }
+      } catch (err) {
+        console.error('[MindMapEditor] Image insert failed:', err);
+        showToast(
+          err instanceof Error ? err.message : 'ไม่สามารถใส่รูปภาพได้ กรุณาลองใหม่',
+          3600
+        );
+      }
+    },
+    [isReadOnly, pushHistory, setNodes, markDirty, showToast]
+  );
+
+  const openImagePicker = useCallback(
+    (targetNodeId: string | null = null, position?: { x: number; y: number }) => {
+      if (isReadOnly) return;
+      imageTargetRef.current = { nodeId: targetNodeId, position };
+      imageInputRef.current?.click();
+    },
+    [isReadOnly]
+  );
+
+  const handleImageFileSelected = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      applyImageFileToCanvas(
+        file,
+        imageTargetRef.current.nodeId,
+        imageTargetRef.current.position
+      );
+    },
+    [applyImageFileToCanvas]
+  );
+
+  // Paste image directly from clipboard (Ctrl+V) when not focused inside an input
+  useEffect(() => {
+    if (isReadOnly) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob && isSupportedImageFile(blob)) {
+            e.preventDefault();
+            applyImageFileToCanvas(blob, null);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [isReadOnly, applyImageFileToCanvas]);
+
+  // --- Pro Feature 2: AI Expand Node (calls /api/mindmap/expand) ---
+  const handleExpandNode = useCallback(
+    async (nodeId: string) => {
+      if (isReadOnly || expandingNodeId) return;
+      const currentNodes = nodesRef.current;
+      const currentEdges = edgesRef.current;
+      const parent = currentNodes.find((n) => n.id === nodeId);
+      if (!parent) return;
+
+      const parentData = (parent.data ?? {}) as Record<string, unknown>;
+      const existingChildren = currentEdges
+        .filter((e) => e.source === nodeId)
+        .map((e) => {
+          const child = currentNodes.find((n) => n.id === e.target);
+          return String((child?.data as Record<string, unknown>)?.label || '').trim();
+        })
+        .filter(Boolean);
+
+      setExpandingNodeId(nodeId);
+      showToast('Gemini AI กำลังคิดหัวข้อย่อยเพิ่มเติม...', 6000);
+
+      try {
+        const response = await fetch('/api/mindmap/expand', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mindMapTitle: titleRef.current,
+            nodeLabel: String(parentData.label || 'หัวข้อ'),
+            nodeDescription: String(parentData.description || ''),
+            existingChildren,
+          }),
+        });
+
+        const rawText = await response.text();
+        let data: { subtopics?: Array<{ label: string; description: string }>; error?: string } | null = null;
+        if (rawText) {
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (${response.status})`);
+          }
+        }
+
+        if (!response.ok || !data?.subtopics || data.subtopics.length === 0) {
+          throw new Error(data?.error || 'ไม่สามารถขยายกิ่งด้วย AI ได้ กรุณาลองอีกครั้ง');
+        }
+
+        pushHistory(nodesRef.current, edgesRef.current);
+
+        const latestNodes = nodesRef.current;
+        const latestEdges = edgesRef.current;
+        const isParentRoot = parent.id === 'root' || parentData.level === 'root';
+        const branchColor =
+          typeof parentData.color === 'string' &&
+          parentData.color.toUpperCase() !== '#FFFFFF'
+            ? parentData.color
+            : '#0f766e';
+
+        const parentX = parent.position.x;
+        const parentY = parent.position.y;
+        const isLeftSide =
+          !isParentRoot &&
+          (() => {
+            const rootNode = latestNodes.find((n) => n.id === 'root');
+            return rootNode ? parentX < rootNode.position.x : false;
+          })();
+        const dir = isLeftSide ? -1 : 1;
+        const baseX = parentX + dir * 320;
+
+        // Place new children vertically without overlapping existing nodes
+        const existingSiblings = latestEdges.filter((e) => e.source === nodeId).length;
+        const startOffset =
+          existingSiblings > 0
+            ? existingSiblings * 116
+            : -((data.subtopics.length - 1) * 116) / 2;
+
+        const isColliding = (x: number, y: number, list: Node[]) =>
+          list.some(
+            (n) => Math.abs(n.position.x - x) < 230 && Math.abs(n.position.y - y) < 92
+          );
+
+        const stamp = Date.now();
+        const addedNodes: Node[] = [];
+        const addedEdges: Edge[] = [];
+        const occupied = [...latestNodes];
+
+        data.subtopics.forEach((sub, idx) => {
+          const newId = `ai-${stamp}-${idx + 1}`;
+          let posY = Math.round(parentY + startOffset + idx * 116);
+          for (let attempt = 0; attempt < 24; attempt++) {
+            if (!isColliding(baseX, posY, occupied)) break;
+            posY += 100;
+          }
+
+          const newNode: Node = {
+            id: newId,
+            type: 'custom',
+            position: { x: Math.round(baseX), y: Math.round(posY) },
+            data: {
+              label: sub.label,
+              description: sub.description,
+              level: isParentRoot ? 'branch' : 'subtopic',
+              color: isParentRoot ? branchColor : '#ffffff',
+              borderColor: branchColor,
+              borderStyle: 'solid',
+              shape: isParentRoot ? 'card' : 'rounded',
+              fontSize: isParentRoot ? '14px' : '12px',
+            },
+          };
+
+          const edge: Edge = {
+            id: `e-${nodeId}-${newId}`,
+            source: nodeId,
+            target: newId,
+            sourceHandle: dir === 1 ? 'right' : 'left',
+            targetHandle: dir === 1 ? 'left' : 'right',
+            type: 'default',
+            zIndex: 0,
+            style: { stroke: branchColor, strokeWidth: 1.75 },
+          };
+
+          occupied.push(newNode);
+          addedNodes.push(newNode);
+          addedEdges.push(edge);
+        });
+
+        // Ensure parent is expanded so newly added AI nodes are immediately visible
+        const nextNodes = [
+          ...latestNodes.map((n) =>
+            n.id === nodeId && n.data?.isCollapsed
+              ? { ...n, data: { ...n.data, isCollapsed: false } }
+              : n
+          ),
+          ...addedNodes,
+        ];
+        const nextEdges = [...latestEdges, ...addedEdges];
+
+        nodesRef.current = nextNodes;
+        edgesRef.current = nextEdges;
+        setNodes(nextNodes);
+        setEdges(nextEdges);
+        markDirty();
+        showToast(`AI เพิ่มหัวข้อย่อยใหม่ ${addedNodes.length} ข้อแล้ว!`, 2800);
+      } catch (err) {
+        console.error('[MindMapEditor] AI Expand failed:', err);
+        showToast(
+          err instanceof Error ? err.message : 'ไม่สามารถขยายกิ่งด้วย AI ได้',
+          3600
+        );
+      } finally {
+        setExpandingNodeId(null);
+      }
+    },
+    [isReadOnly, expandingNodeId, pushHistory, setNodes, setEdges, markDirty, showToast]
+  );
+
+  // --- Pro Feature 3: Fullscreen / Presentation Mode ---
+  const handleToggleFullscreen = useCallback(async () => {
+    const entering = !isFullscreen;
+    setIsFullscreen(entering);
+
+    try {
+      if (entering) {
+        if (editorRootRef.current?.requestFullscreen) {
+          await editorRootRef.current.requestFullscreen();
+        }
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Fallback: fixed full-viewport CSS overlay stays active seamlessly
+    }
+
+    requestAnimationFrame(() => {
+      reactFlowInstance.current?.fitView({ padding: 0.16, duration: 400 });
+    });
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    const onEscExit = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen && !document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onEscExit);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onEscExit);
+    };
+  }, [isFullscreen]);
+
+  // --- Pro Feature 4: Collapse / Expand Branch (works in Read-only too!) ---
+  const branchMeta = useMemo(() => {
+    const childrenMap = new Map<string, string[]>();
+    for (const e of edges) {
+      const list = childrenMap.get(e.source) || [];
+      if (!list.includes(e.target)) list.push(e.target);
+      childrenMap.set(e.source, list);
+    }
+
+    const collectDescendants = (startId: string): Set<string> => {
+      const hidden = new Set<string>();
+      const queue = [...(childrenMap.get(startId) || [])];
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        if (hidden.has(current) || current === startId) continue;
+        hidden.add(current);
+        for (const child of childrenMap.get(current) || []) {
+          if (!hidden.has(child)) queue.push(child);
+        }
+      }
+      return hidden;
+    };
+
+    const hiddenNodeIds = new Set<string>();
+    const hiddenCountByNode = new Map<string, number>();
+
+    for (const n of nodes) {
+      if ((n.data as Record<string, unknown>)?.isCollapsed === true) {
+        const desc = collectDescendants(n.id);
+        hiddenCountByNode.set(n.id, desc.size);
+        desc.forEach((idToHide) => hiddenNodeIds.add(idToHide));
+      }
+    }
+
+    const hiddenEdgeIds = new Set<string>();
+    for (const e of edges) {
+      if (hiddenNodeIds.has(e.source) || hiddenNodeIds.has(e.target)) {
+        hiddenEdgeIds.add(e.id);
+      }
+    }
+
+    return { childrenMap, hiddenNodeIds, hiddenEdgeIds, hiddenCountByNode };
+  }, [nodes, edges]);
+
+  const handleToggleCollapseBranch = useCallback(
+    (nodeId: string) => {
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === nodeId
+            ? { ...n, data: { ...n.data, isCollapsed: !n.data?.isCollapsed } }
+            : n
+        )
+      );
+      if (!isReadOnly) {
+        markDirty();
+      }
+    },
+    [setNodes, isReadOnly, markDirty]
+  );
+
+  const handleExpandAllBranches = useCallback(() => {
+    setNodes((nds) =>
+      nds.map((n) =>
+        n.data?.isCollapsed ? { ...n, data: { ...n.data, isCollapsed: false } } : n
+      )
+    );
+    if (!isReadOnly) markDirty();
+  }, [setNodes, isReadOnly, markDirty]);
+
+  const hasCollapsedBranches = branchMeta.hiddenNodeIds.size > 0;
+
+  // --- Pro Feature 5: Context Menu handlers ---
+  const onNodeContextMenu = useCallback(
+    (e: React.MouseEvent, node: Node) => {
+      if (isReadOnly) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedNodeId(node.id);
+      setSelectedEdgeId(null);
+      setContextMenu({
+        type: 'node',
+        x: e.clientX,
+        y: e.clientY,
+        nodeId: node.id,
+      });
+    },
+    [isReadOnly]
+  );
+
+  const onPaneContextMenu = useCallback(
+    (e: React.MouseEvent | MouseEvent) => {
+      if (isReadOnly) return;
+      e.preventDefault();
+      const flowPos = reactFlowInstance.current?.screenToFlowPosition({
+        x: e.clientX,
+        y: e.clientY,
+      }) ?? { x: 240, y: 160 };
+      setContextMenu({
+        type: 'pane',
+        x: e.clientX,
+        y: e.clientY,
+        flowPosition: flowPos,
+      });
+    },
+    [isReadOnly]
+  );
+
+  const handleAddNodeAtPosition = useCallback(
+    (pos: { x: number; y: number }) => {
+      if (isReadOnly) return;
+      pushHistory(nodesRef.current, edgesRef.current);
+      const newId = `node-${Date.now()}`;
+      const newNode: Node = {
+        id: newId,
+        type: 'custom',
+        selected: true,
+        position: {
+          x: Math.round(pos.x / 12) * 12,
+          y: Math.round(pos.y / 12) * 12,
+        },
+        data: {
+          label: 'หัวข้อใหม่',
+          description: 'ดับเบิลคลิกเพื่อแก้ไขข้อความ',
+          level: 'branch',
+          color: '#0f766e',
+          shape: 'rounded',
+          fontSize: '14px',
+        },
+      };
+      setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), newNode]);
+      setSelectedNodeId(newId);
+      setSelectedEdgeId(null);
+      markDirty();
+    },
+    [isReadOnly, pushHistory, setNodes, markDirty]
+  );
+
   // Attach runtime callbacks cleanly without polluting node state or Firestore
   const nodesWithActions: Node[] = useMemo(
     () =>
       nodes.map((n) => ({
         ...n,
+        hidden: branchMeta.hiddenNodeIds.has(n.id),
         data: {
           ...n.data,
           readOnly: isReadOnly,
           hideToolbar: isMultiSelect,
+          hasChildren: (branchMeta.childrenMap.get(n.id)?.length || 0) > 0,
+          hiddenCount: branchMeta.hiddenCountByNode.get(n.id) || 0,
+          isExpanding: expandingNodeId === n.id,
           onAddChild: isReadOnly ? undefined : handleAddChildFromNode,
           onUpdateNode: isReadOnly ? undefined : handleInlineUpdateNode,
           onDuplicateNode: isReadOnly ? undefined : handleDuplicateNode,
           onDeleteNode: isReadOnly ? undefined : handleDeleteNode,
+          onExpandNode: isReadOnly ? undefined : handleExpandNode,
+          onToggleCollapse: handleToggleCollapseBranch,
+          onAttachImage: isReadOnly ? undefined : (nid: string) => openImagePicker(nid),
         },
       })),
     [
       nodes,
+      branchMeta,
       isReadOnly,
       isMultiSelect,
+      expandingNodeId,
       handleAddChildFromNode,
       handleInlineUpdateNode,
       handleDuplicateNode,
       handleDeleteNode,
+      handleExpandNode,
+      handleToggleCollapseBranch,
+      openImagePicker,
     ]
   );
 
-  // Highlight selected edge visually
+  // Highlight selected edge visually & hide collapsed descendants' edges
   const styledEdges: Edge[] = useMemo(
     () =>
       edges.map((e) => ({
         ...e,
+        hidden: branchMeta.hiddenEdgeIds.has(e.id),
         selected: e.id === selectedEdgeId,
         zIndex: 0,
       })),
-    [edges, selectedEdgeId]
+    [edges, branchMeta, selectedEdgeId]
   );
 
   // Toolbar Actions
@@ -1217,15 +1750,30 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
 
   return (
     <div
-      className="h-screen w-screen flex flex-col overflow-hidden select-none relative"
+      ref={editorRootRef}
+      className={`h-screen w-screen flex flex-col overflow-hidden select-none ${
+        isFullscreen ? 'fixed inset-0 z-[80]' : 'relative'
+      }`}
       style={{
-        backgroundColor: 'var(--gw-bg)',
-        backgroundImage: 'var(--gw-wallpaper, var(--gw-bg-gradient))',
+        backgroundColor: isFullscreen ? canvasBgColor : 'var(--gw-bg)',
+        backgroundImage: isFullscreen
+          ? undefined
+          : 'var(--gw-wallpaper, var(--gw-bg-gradient))',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
       }}
     >
-      {/* Top Floating Glass Toolbar */}
+      {/* Hidden image file input for toolbar / node / context menu image uploads */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        onChange={handleImageFileSelected}
+        className="hidden"
+      />
+
+      {/* Top Floating Glass Toolbar (hidden in Fullscreen presentation mode) */}
+      {!isFullscreen && (
       <div className="p-3 pb-0 z-20 shrink-0">
         <MindMapToolbar
           title={title}
@@ -1250,15 +1798,19 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           canvasBgPattern={canvasBgPattern}
           onCanvasBgColorChange={handleCanvasBgColorChange}
           onCanvasBgPatternChange={handleCanvasBgPatternChange}
+          onAddImage={() => openImagePicker(null)}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           readOnly={isReadOnly}
           canShare={canManageSharing}
         />
       </div>
+      )}
 
       {/* Main Canvas Workspace with Floating Left & Right Glass Panels */}
-      <div className="flex-1 flex gap-3 p-2.5 sm:p-3 relative overflow-hidden">
-        {/* Left Panel (Desktop) */}
-        {!isReadOnly && (
+      <div className={`flex-1 flex relative overflow-hidden ${isFullscreen ? 'p-0 gap-0' : 'gap-3 p-2.5 sm:p-3'}`}>
+        {/* Left Panel (Desktop, hidden in Fullscreen or Read-only) */}
+        {!isReadOnly && !isFullscreen && (
           <div className="hidden md:block h-full">
             <MindMapLeftPanel
               nodes={nodes}
@@ -1288,7 +1840,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         {/* Center: React Flow Canvas (customizable per mind map, independent of app theme) */}
         <div
           ref={canvasContainerRef}
-          className="flex-1 h-full relative border border-slate-200/80 shadow-inner rounded-2xl overflow-hidden transition-colors duration-200"
+          className={`flex-1 h-full relative overflow-hidden transition-colors duration-200 ${
+            isFullscreen ? 'rounded-none border-0' : 'border border-slate-200/80 shadow-inner rounded-2xl'
+          }`}
           style={{ backgroundColor: canvasBgColor }}
         >
           <ReactFlow
@@ -1308,7 +1862,12 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             onNodeDragStop={isReadOnly ? undefined : onNodeDragStop}
             onNodeClick={isReadOnly ? undefined : onNodeClick}
             onEdgeClick={isReadOnly ? undefined : onEdgeClick}
-            onPaneClick={onPaneClick}
+            onPaneClick={() => {
+              onPaneClick();
+              setContextMenu(null);
+            }}
+            onNodeContextMenu={onNodeContextMenu}
+            onPaneContextMenu={onPaneContextMenu}
             nodeTypes={nodeTypes}
             onInit={(instance) => {
               reactFlowInstance.current = instance;
@@ -1364,8 +1923,42 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             />
           </ReactFlow>
 
+          {/* Fullscreen Floating Corner Controls */}
+          {isFullscreen && (
+            <div className="absolute top-4 right-4 z-30 flex items-center gap-2">
+              {hasCollapsedBranches && (
+                <button
+                  type="button"
+                  onClick={handleExpandAllBranches}
+                  className="bg-white/95 hover:bg-amber-50 border border-slate-200 shadow-lg px-3 py-2 rounded-xl text-xs font-semibold text-amber-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  กางทั้งหมด
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleFitView}
+                className="bg-white/95 hover:bg-slate-50 border border-slate-200 shadow-lg px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+                title="จัดพอดีหน้าจอ"
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-[#0f766e]" />
+                Fit View
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                className="bg-slate-900 hover:bg-slate-800 text-white shadow-lg px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                title="ออกจากโหมดนำเสนอ (Esc)"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                ออกจากเต็มจอ (Esc)
+              </button>
+            </div>
+          )}
+
           {/* Mobile Drawer Toggles (shown on < md) */}
-          {!isReadOnly && (
+          {!isReadOnly && !isFullscreen && (
             <div className="md:hidden absolute bottom-3 right-3 z-20 flex items-center gap-2">
               <button
                 type="button"
@@ -1418,7 +2011,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         </div>
 
         {/* Right Panel (Desktop) */}
-        {!isReadOnly && (
+        {!isReadOnly && !isFullscreen && (
           <div className="hidden md:block h-full">
             <MindMapRightPanel
               key={`${isMultiSelect ? `bulk-${selectedNodes.length}` : selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
@@ -1431,6 +2024,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               onClearSelection={handleClearSelection}
               onDuplicateNode={handleDuplicateNode}
               onDeleteNode={handleDeleteNode}
+              onExpandNode={handleExpandNode}
+              onAttachImage={(nid) => openImagePicker(nid)}
+              expandingNodeId={expandingNodeId}
               onUpdateEdge={handleUpdateEdge}
               onDeleteEdge={handleDeleteEdge}
               isCollapsed={rightCollapsed}
@@ -1442,7 +2038,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         )}
 
         {/* Mobile Overlay Drawers for Left/Right Panels */}
-        {!isReadOnly && mobilePanel !== 'none' && (
+        {!isReadOnly && !isFullscreen && mobilePanel !== 'none' && (
           <div
             className="md:hidden fixed inset-0 z-40 bg-black/45 backdrop-blur-xs flex justify-center items-end p-2.5"
             onClick={(e) => {
@@ -1484,6 +2080,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
                   onClearSelection={handleClearSelection}
                   onDuplicateNode={handleDuplicateNode}
                   onDeleteNode={handleDeleteNode}
+                  onExpandNode={handleExpandNode}
+                  onAttachImage={(nid) => openImagePicker(nid)}
+                  expandingNodeId={expandingNodeId}
                   onUpdateEdge={handleUpdateEdge}
                   onDeleteEdge={handleDeleteEdge}
                   isCollapsed={false}
@@ -1500,10 +2099,47 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}
         mindMapTitle={title}
-        nodes={nodes}
-        edges={edges}
+        nodes={nodesWithActions}
+        edges={styledEdges}
         canvasRef={canvasContainerRef}
         canvasBgColor={canvasBgColor}
+      />
+      <MindMapContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        isRoot={contextMenu?.nodeId === 'root'}
+        hasChildren={
+          contextMenu?.nodeId
+            ? (branchMeta.childrenMap.get(contextMenu.nodeId)?.length || 0) > 0
+            : false
+        }
+        isCollapsedBranch={
+          contextMenu?.nodeId
+            ? Boolean(nodes.find((n) => n.id === contextMenu.nodeId)?.data?.isCollapsed)
+            : false
+        }
+        isExpanding={Boolean(contextMenu?.nodeId && expandingNodeId === contextMenu.nodeId)}
+        onAddChild={() => contextMenu?.nodeId && handleAddChildFromNode(contextMenu.nodeId)}
+        onExpandAi={() => contextMenu?.nodeId && handleExpandNode(contextMenu.nodeId)}
+        onAttachImage={() =>
+          contextMenu?.nodeId && openImagePicker(contextMenu.nodeId)
+        }
+        onDuplicateNode={() =>
+          contextMenu?.nodeId && handleDuplicateNode(contextMenu.nodeId)
+        }
+        onToggleCollapse={() =>
+          contextMenu?.nodeId && handleToggleCollapseBranch(contextMenu.nodeId)
+        }
+        onDeleteNode={() => contextMenu?.nodeId && handleDeleteNode(contextMenu.nodeId)}
+        onAddNodeAtPosition={() =>
+          contextMenu?.flowPosition && handleAddNodeAtPosition(contextMenu.flowPosition)
+        }
+        onAddImageNodeAtPosition={() =>
+          openImagePicker(null, contextMenu?.flowPosition)
+        }
+        onAutoLayout={handleAutoLayout}
+        onShuffleStyle={handleShuffleStyle}
+        onFitView={handleFitView}
       />
       <ShareModal
         isOpen={shareOpen}

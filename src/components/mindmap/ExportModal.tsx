@@ -135,7 +135,12 @@ export default function ExportModal({
       throw new Error('ยังไม่มีโหนดในแผนผังสำหรับส่งออก');
     }
 
-    const { minX, minY, maxX, maxY } = computeExactNodesBounds(viewportEl, nodes);
+    const visibleNodes = nodes.filter((n) => !n.hidden);
+    if (visibleNodes.length === 0) {
+      throw new Error('ไม่มีโหนดที่แสดงผลอยู่บนแคนวาสสำหรับส่งออก');
+    }
+
+    const { minX, minY, maxX, maxY } = computeExactNodesBounds(viewportEl, visibleNodes);
     const PAD = BOUNDS_PADDING_PX;
 
     const rawWidth = Math.ceil(maxX - minX + PAD * 2);
@@ -199,8 +204,14 @@ export default function ExportModal({
           delete data.onUpdateNode;
           delete data.onDuplicateNode;
           delete data.onDeleteNode;
+          delete data.onExpandNode;
+          delete data.onToggleCollapse;
+          delete data.onAttachImage;
           delete data.readOnly;
           delete data.hideToolbar;
+          delete data.hasChildren;
+          delete data.hiddenCount;
+          delete data.isExpanding;
           return {
             id: n.id,
             type: n.type || 'custom',

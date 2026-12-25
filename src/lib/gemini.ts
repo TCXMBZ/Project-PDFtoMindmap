@@ -621,3 +621,92 @@ export async function chatWithDocumentGemini(
     };
   }, 'ไม่สามารถถาม-ตอบกับ Gemini AI ได้ในขณะนี้');
 }
+
+export interface ExpandMindMapNodeInput {
+  mindMapTitle: string;
+  nodeLabel: string;
+  nodeDescription?: string;
+  existingChildren?: string[];
+  documentContext?: string;
+}
+
+export interface ExpandedSubtopic {
+  label: string;
+  description: string;
+}
+
+export interface ExpandMindMapNodeResult {
+  subtopics: ExpandedSubtopic[];
+  modelUsed: string;
+}
+
+export async function expandMindMapNodeGemini(
+  input: ExpandMindMapNodeInput
+): Promise<ExpandMindMapNodeResult> {
+  const existing = (input.existingChildren || [])
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .slice(0, 15);
+  const docHint = input.documentContext?.trim()
+    ? `\nบริบทเพิ่มเติมจากเอกสาร:\n"""\n${input.documentContext.trim().slice(0, 4000)}\n"""\n`
+    : '';
+
+  const prompt = `คุณคือผู้เชี่ยวชาญด้านการจัดโครงสร้างแผนผังความคิด (Mind Map) ทางการศึกษา
+จงเสนอหัวข้อย่อย (subtopics) ใหม่จำนวน 3 ถึง 4 ข้อ เพื่อแตกขยายจากโหนดต่อไปนี้:
+
+- ชื่อแผนผัง: "${input.mindMapTitle.trim() || 'Mind Map'}"
+- หัวข้อโหนดที่ต้องการขยาย: "${input.nodeLabel.trim()}"
+- คำอธิบายโหนด: "${(input.nodeDescription || '').trim() || 'ไม่มี'}"
+- หัวข้อย่อยที่มีอยู่แล้ว (ห้ามซ้ำหรือคล้ายกัน): ${existing.length > 0 ? existing.join(', ') : 'ยังไม่มี'}
+${docHint}
+ข้อกำหนด:
+1. ตอบเป็นภาษาไทยที่กระชับ ชัดเจน เข้าใจง่าย (คงศัพท์เทคนิคอังกฤษไว้ในวงเล็บได้)
+2. ห้ามซ้ำกับหัวข้อย่อยที่มีอยู่แล้ว
+3. label สั้นกระชับ (ไม่เกิน 40 ตัวอักษร) และ description สั้นไม่เกิน 1 ประโยค (ไม่เกิน 90 ตัวอักษร)
+4. ตอบกลับเป็น JSON Object ที่ถูกต้องเท่านั้น (ห้ามมีข้อความอื่นนอก JSON) ตามรูปแบบนี้:
+{
+  "subtopics": [
+    { "label": "ชื่อหัวข้อย่อย", "description": "คำอธิบายสั้นๆ" }
+  ]
+}`;
+
+  return runWithGeminiPool(async (ai, model) => {
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0.45,
+      },
+    });
+
+    const rawText = response.text;
+    if (!rawText || !rawText.trim()) {
+      throw new Error('Gemini API ตอบกลับข้อความว่างเปล่า');
+    }
+
+    const parsed = extractJsonObject(rawText) as unknown as {
+      subtopics?: Array<{ label?: string; description?: string }>;
+    };
+
+    const existingLower = new Set(existing.map((e) => e.toLowerCase()));
+    const subtopics: ExpandedSubtopic[] = Array.isArray(parsed.subtopics)
+      ? parsed.subtopics
+          .map((s) => ({
+            label: String(s?.label || '').trim().slice(0, 50),
+            description: String(s?.description || '').trim().slice(0, 110),
+          }))
+          .filter((s) => s.label && !existingLower.has(s.label.toLowerCase()))
+          .slice(0, 4)
+      : [];
+
+    if (subtopics.length === 0) {
+      throw new Error('AI ไม่สามารถสร้างหัวข้อย่อยใหม่ที่ไม่ซ้ำได้ กรุณาลองอีกครั้ง');
+    }
+
+    return {
+      subtopics,
+      modelUsed: model,
+    };
+  }, 'ไม่สามารถขยายกิ่งด้วย Gemini AI ได้ในขณะนี้');
+}

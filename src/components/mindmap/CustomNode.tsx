@@ -16,8 +16,12 @@ import {
   Database,
   FileText,
   FolderTree,
+  ImageOff,
+  ImagePlus,
+  Loader2,
   Minus,
   Plus,
+  Sparkles,
   Square,
   Trash2,
   Type,
@@ -47,12 +51,22 @@ export type CustomNodeType = Node<
     shape?: NodeShape;
     fontSize?: string;
     fontWeight?: NodeFontWeight;
+    emoji?: string;
+    imageUrl?: string;
+    isImageNode?: boolean;
+    isCollapsed?: boolean;
     readOnly?: boolean;
     hideToolbar?: boolean;
+    hasChildren?: boolean;
+    hiddenCount?: number;
+    isExpanding?: boolean;
     onAddChild?: (nodeId: string) => void;
     onUpdateNode?: (nodeId: string, updatedData: Record<string, unknown>) => void;
     onDuplicateNode?: (nodeId: string) => void;
     onDeleteNode?: (nodeId: string) => void;
+    onExpandNode?: (nodeId: string) => void;
+    onToggleCollapse?: (nodeId: string) => void;
+    onAttachImage?: (nodeId: string) => void;
   },
   'custom'
 >;
@@ -90,7 +104,11 @@ function CustomNodeComponent({ id, data, selected, width }: NodeProps<CustomNode
   const [isEditing, setIsEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(data.label || '');
   const [activePopover, setActivePopover] = useState<ActivePopover>(null);
+  const [failedImgUrl, setFailedImgUrl] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const imageUrl = typeof data.imageUrl === 'string' ? data.imageUrl.trim() : '';
+  const imageFailed = Boolean(imageUrl && failedImgUrl === imageUrl);
 
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -351,6 +369,34 @@ function CustomNodeComponent({ id, data, selected, width }: NodeProps<CustomNode
 
             <span className="w-px h-5 bg-slate-200 mx-0.5" />
 
+            {/* AI Expand Node */}
+            <button
+              type="button"
+              disabled={Boolean(data.isExpanding)}
+              onClick={() => data.onExpandNode?.(id)}
+              title="AI ขยายกิ่งย่อย"
+              aria-label="ให้ AI ขยายกิ่งย่อย"
+              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200/80 text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {data.isExpanding ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Sparkles className="w-3 h-3" />
+              )}
+              <span>{data.isExpanding ? 'กำลังคิด...' : 'AI ขยายกิ่ง'}</span>
+            </button>
+
+            {/* Attach Image */}
+            <button
+              type="button"
+              onClick={() => data.onAttachImage?.(id)}
+              title="แนบรูปภาพ"
+              aria-label="แนบรูปภาพในโหนด"
+              className="p-1.5 rounded-lg hover:bg-sky-50 text-sky-600 cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+            </button>
+
             {/* Duplicate */}
             <button
               type="button"
@@ -546,55 +592,108 @@ function CustomNodeComponent({ id, data, selected, width }: NodeProps<CustomNode
       ))}
 
       {/* Node Content */}
-      <div className="relative z-10 flex items-start gap-2.5 h-full">
-        <div className="mt-0.5 shrink-0">{badgeIcon}</div>
-        <div className="flex-1 min-w-0">
-          {isEditing ? (
-            <textarea
-              ref={inputRef}
-              value={draftLabel}
-              rows={Math.max(1, Math.ceil(draftLabel.length / 22))}
-              onChange={(e) => setDraftLabel(e.target.value)}
-              onBlur={commitInlineEdit}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  commitInlineEdit();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  cancelInlineEdit();
-                }
-              }}
-              className="nodrag nopan w-full bg-white/90 text-slate-900 border border-[#0f766e] rounded-md px-1.5 py-0.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0f766e]/30 resize-none leading-snug"
-              style={{
-                fontSize: data.fontSize || (isRoot ? '16px' : isBranch ? '14px' : '12px'),
-                fontWeight: fontWeight === 'bold' ? 700 : 400,
-              }}
-            />
-          ) : (
-            <p
-              className={`leading-snug break-words ${
-                fontWeight === 'bold' ? 'font-bold' : 'font-normal'
-              } ${isRoot ? 'text-base' : isBranch ? 'text-sm' : 'text-xs'}`}
-              style={{
-                fontSize: data.fontSize,
-                color: resolvedTextColor,
-              }}
-              title={isReadOnly ? undefined : 'ดับเบิลคลิกเพื่อแก้ไขข้อความ'}
-            >
-              {data.label}
-            </p>
+      <div className="relative z-10 flex flex-col gap-2 h-full">
+        {imageUrl && (
+          <div className="w-full rounded-xl overflow-hidden bg-slate-100 border border-slate-200/70">
+            {imageFailed ? (
+              <div className="h-24 flex flex-col items-center justify-center gap-1 text-[10px] text-slate-500 p-2 text-center">
+                <ImageOff className="w-4 h-4 text-slate-400" />
+                <span>โหลดรูปภาพไม่ได้</span>
+              </div>
+            ) : (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={imageUrl}
+                alt={data.label || 'Mind map image'}
+                onError={() => setFailedImgUrl(imageUrl)}
+                className="w-full max-h-[240px] object-contain block bg-white"
+              />
+            )}
+          </div>
+        )}
+
+        <div className="flex items-start gap-2 min-w-0">
+          {!data.isImageNode && (
+            <div className="mt-0.5 shrink-0">
+              {data.emoji ? (
+                <span className="text-base leading-none select-none">{data.emoji}</span>
+              ) : (
+                badgeIcon
+              )}
+            </div>
           )}
-          {data.description && !isEditing && (
-            <p
-              className="text-[11px] mt-1 line-clamp-3 leading-relaxed break-words"
-              style={{ color: resolvedDescColor }}
-            >
-              {data.description}
-            </p>
-          )}
+          <div className="flex-1 min-w-0">
+            {isEditing ? (
+              <textarea
+                ref={inputRef}
+                value={draftLabel}
+                rows={Math.max(1, Math.ceil(draftLabel.length / 22))}
+                onChange={(e) => setDraftLabel(e.target.value)}
+                onBlur={commitInlineEdit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    commitInlineEdit();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelInlineEdit();
+                  }
+                }}
+                className="nodrag nopan w-full bg-white/90 text-slate-900 border border-[#0f766e] rounded-md px-1.5 py-0.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0f766e]/30 resize-none leading-snug"
+                style={{
+                  fontSize: data.fontSize || (isRoot ? '16px' : isBranch ? '14px' : '12px'),
+                  fontWeight: fontWeight === 'bold' ? 700 : 400,
+                }}
+              />
+            ) : (
+              <p
+                className={`leading-snug break-words ${
+                  fontWeight === 'bold' ? 'font-bold' : 'font-normal'
+                } ${isRoot ? 'text-base' : isBranch ? 'text-sm' : 'text-xs'}`}
+                style={{
+                  fontSize: data.fontSize,
+                  color: resolvedTextColor,
+                }}
+                title={isReadOnly ? undefined : 'ดับเบิลคลิกเพื่อแก้ไขข้อความ'}
+              >
+                {data.label}
+              </p>
+            )}
+            {data.description && !isEditing && (
+              <p
+                className="text-[11px] mt-1 line-clamp-3 leading-relaxed break-words"
+                style={{ color: resolvedDescColor }}
+              >
+                {data.description}
+              </p>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Collapse / Expand Branch Toggle (works even in Read-only mode!) */}
+      {data.hasChildren && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onToggleCollapse?.(id);
+          }}
+          title={
+            data.isCollapsed
+              ? `กางกิ่ง (ซ่อนอยู่ ${data.hiddenCount || 0} โหนด)`
+              : 'พับกิ่งนี้'
+          }
+          aria-label={data.isCollapsed ? 'กางกิ่ง' : 'พับกิ่ง'}
+          className={`nodrag nopan react-flow__panel absolute -top-2.5 -right-2.5 z-20 h-6 min-w-[24px] px-1.5 rounded-full text-[10px] font-bold shadow-md border-2 border-white flex items-center justify-center cursor-pointer transition-transform hover:scale-110 ${
+            data.isCollapsed
+              ? 'bg-amber-500 text-white'
+              : 'bg-slate-700 text-white opacity-85 hover:opacity-100'
+          }`}
+        >
+          {data.isCollapsed ? `+${data.hiddenCount || ''}` : '−'}
+        </button>
+      )}
 
       {/* Quick Add Child floating button */}
       {showInteractiveChrome && !isEditing && !data.hideToolbar && (

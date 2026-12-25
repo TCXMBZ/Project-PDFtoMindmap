@@ -10,7 +10,9 @@ import {
   ChevronRight,
   Copy,
   GitBranch,
+  ImagePlus,
   Layers,
+  Loader2,
   Maximize2,
   Minimize2,
   Palette,
@@ -21,6 +23,7 @@ import {
   Tag,
   Trash2,
   Type,
+  X,
 } from 'lucide-react';
 import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import {
@@ -46,6 +49,7 @@ const MAX_WIDTH = 420;
 const DEFAULT_RIGHT_WIDTH = 304;
 const COMPACT_WIDTH = 216;
 const STANDARD_WIDTH = 304;
+const NODE_EMOJIS = ['💡', '📌', '🎯', '📊', '⚙️', '✅', '🔥', '📚', '🚀', '🧠', '⭐', '🔍'] as const;
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -61,6 +65,9 @@ interface MindMapRightPanelProps {
   onClearSelection?: () => void;
   onDuplicateNode?: (id: string) => void;
   onDeleteNode?: (id: string) => void;
+  onExpandNode?: (id: string) => void;
+  onAttachImage?: (id: string) => void;
+  expandingNodeId?: string | null;
   onUpdateEdge?: (id: string, updates: Partial<Edge> & { resetHandles?: boolean }) => void;
   onDeleteEdge?: (id: string) => void;
   isCollapsed: boolean;
@@ -79,6 +86,9 @@ export default function MindMapRightPanel({
   onClearSelection,
   onDuplicateNode,
   onDeleteNode,
+  onExpandNode,
+  onAttachImage,
+  expandingNodeId = null,
   onUpdateEdge,
   onDeleteEdge,
   isCollapsed,
@@ -93,6 +103,11 @@ export default function MindMapRightPanel({
   const [description, setDescription] = useState((nodeData.description as string) || '');
   const [edgeLabelDraft, setEdgeLabelDraft] = useState(
     typeof selectedEdge?.label === 'string' ? selectedEdge.label : ''
+  );
+  const [imageUrlDraft, setImageUrlDraft] = useState(
+    typeof nodeData.imageUrl === 'string' && !nodeData.imageUrl.startsWith('data:')
+      ? nodeData.imageUrl
+      : ''
   );
   const [savedSuccess, setSavedSuccess] = useState(false);
 
@@ -854,6 +869,121 @@ export default function MindMapRightPanel({
               </div>
 
               <div className="border-t gw-divider pt-3 space-y-4">
+                {/* AI Expand Node CTA */}
+                {onExpandNode && (
+                  <button
+                    type="button"
+                    disabled={expandingNodeId === selectedNode.id}
+                    onClick={() => onExpandNode(selectedNode.id)}
+                    className="w-full min-h-[40px] rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+                  >
+                    {expandingNodeId === selectedNode.id ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Gemini AI กำลังสร้างหัวข้อย่อย...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        AI ขยายกิ่งย่อย (3–4 ข้อ)
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {/* Emoji / Icon Picker */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-[var(--gw-text)]">
+                      อิโมจิประจำโหนด
+                    </label>
+                    {Boolean(nodeData.emoji) && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateNode(selectedNode.id, { emoji: '' })}
+                        className="text-[10px] font-semibold text-[var(--gw-text-muted)] hover:text-rose-500 cursor-pointer"
+                      >
+                        ล้าง
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {NODE_EMOJIS.map((em) => {
+                      const active = nodeData.emoji === em;
+                      return (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() =>
+                            onUpdateNode(selectedNode.id, { emoji: active ? '' : em })
+                          }
+                          className={`h-8 rounded-lg text-base flex items-center justify-center cursor-pointer transition ${
+                            active
+                              ? 'bg-[var(--gw-accent-soft)] ring-2 ring-[var(--gw-accent)]'
+                              : 'gw-button hover:scale-105'
+                          }`}
+                          aria-label={`เลือกอิโมจิ ${em}`}
+                        >
+                          {em}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Image Attachment */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                    <ImagePlus className="w-3.5 h-3.5 text-sky-500" />
+                    รูปภาพประกอบ
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onAttachImage?.(selectedNode.id)}
+                      className="gw-button flex-1 h-9 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5 text-sky-500" />
+                      อัปโหลดรูป
+                    </button>
+                    {Boolean(nodeData.imageUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateNode(selectedNode.id, { imageUrl: '', isImageNode: false });
+                          setImageUrlDraft('');
+                        }}
+                        className="h-9 px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/30 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        title="ลบรูปภาพ"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        ลบรูป
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      value={imageUrlDraft}
+                      onChange={(e) => setImageUrlDraft(e.target.value)}
+                      placeholder="หรือวางลิงก์รูปภาพ https://..."
+                      className="gw-search flex-1 h-8 px-2.5 text-[11px] rounded-lg text-[var(--gw-text)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = imageUrlDraft.trim();
+                        if (url) {
+                          onUpdateNode(selectedNode.id, { imageUrl: url });
+                        }
+                      }}
+                      className="gw-button-primary h-8 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      ใส่
+                    </button>
+                  </div>
+                </div>
+
                 {/* Shape Picker */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
