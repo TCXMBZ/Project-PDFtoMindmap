@@ -200,6 +200,7 @@ export default function ExportModal({
           delete data.onDuplicateNode;
           delete data.onDeleteNode;
           delete data.readOnly;
+          delete data.hideToolbar;
           return {
             id: n.id,
             type: n.type || 'custom',

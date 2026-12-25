@@ -48,6 +48,7 @@ export type CustomNodeType = Node<
     fontSize?: string;
     fontWeight?: NodeFontWeight;
     readOnly?: boolean;
+    hideToolbar?: boolean;
     onAddChild?: (nodeId: string) => void;
     onUpdateNode?: (nodeId: string, updatedData: Record<string, unknown>) => void;
     onDuplicateNode?: (nodeId: string) => void;
@@ -214,7 +215,7 @@ function CustomNodeComponent({ id, data, selected, width }: NodeProps<CustomNode
 
       {/* Canva-style Floating Quick Toolbar above the selected node */}
       <NodeToolbar
-        isVisible={showInteractiveChrome && !isEditing}
+        isVisible={showInteractiveChrome && !isEditing && !data.hideToolbar}
         position={Position.Top}
         offset={12}
         className="z-50"
@@ -596,7 +597,7 @@ function CustomNodeComponent({ id, data, selected, width }: NodeProps<CustomNode
       </div>
 
       {/* Quick Add Child floating button */}
-      {showInteractiveChrome && !isEditing && (
+      {showInteractiveChrome && !isEditing && !data.hideToolbar && (
         <button
           type="button"
           aria-label="เพิ่มโหนดลูก"

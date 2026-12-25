@@ -53,8 +53,12 @@ function clampWidth(value: number): number {
 
 interface MindMapRightPanelProps {
   selectedNode: Node | null;
+  selectedNodes?: Node[];
   selectedEdge?: Edge | null;
   onUpdateNode: (id: string, updatedData: Record<string, unknown>) => void;
+  onBulkUpdateNodes?: (updatedData: Record<string, unknown>) => void;
+  onBulkDeleteNodes?: () => void;
+  onClearSelection?: () => void;
   onDuplicateNode?: (id: string) => void;
   onDeleteNode?: (id: string) => void;
   onUpdateEdge?: (id: string, updates: Partial<Edge> & { resetHandles?: boolean }) => void;
@@ -67,8 +71,12 @@ interface MindMapRightPanelProps {
 
 export default function MindMapRightPanel({
   selectedNode,
+  selectedNodes = [],
   selectedEdge,
   onUpdateNode,
+  onBulkUpdateNodes,
+  onBulkDeleteNodes,
+  onClearSelection,
   onDuplicateNode,
   onDeleteNode,
   onUpdateEdge,
@@ -78,7 +86,9 @@ export default function MindMapRightPanel({
   width,
   onWidthChange,
 }: MindMapRightPanelProps) {
-  const nodeData = (selectedNode?.data ?? {}) as Record<string, unknown>;
+  const isMultiSelect = selectedNodes.length > 1;
+  const activeStyleNode = isMultiSelect ? selectedNodes[0] : selectedNode;
+  const nodeData = (activeStyleNode?.data ?? {}) as Record<string, unknown>;
   const [label, setLabel] = useState((nodeData.label as string) || '');
   const [description, setDescription] = useState((nodeData.description as string) || '');
   const [edgeLabelDraft, setEdgeLabelDraft] = useState(
@@ -294,13 +304,22 @@ export default function MindMapRightPanel({
                 <Sliders className="w-4 h-4 text-[var(--gw-accent)] shrink-0" />
               )}
               <h3 className="font-bold text-xs text-[var(--gw-text)] uppercase tracking-wider truncate">
-                {selectedEdge ? 'Edge Style' : 'Node Style'}
+                {isMultiSelect
+                  ? `แก้ไขพร้อมกัน (${selectedNodes.length} โหนด)`
+                  : selectedEdge
+                    ? 'Edge Style'
+                    : 'Node Style'}
               </h3>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {!selectedEdge && selectedNode && (
+              {!selectedEdge && !isMultiSelect && selectedNode && (
                 <span className="gw-badge text-[10px] font-semibold px-2 py-0.5 rounded-md">
                   {currentLevel}
+                </span>
+              )}
+              {isMultiSelect && (
+                <span className="gw-badge text-[10px] font-semibold px-2 py-0.5 rounded-md">
+                  Bulk
                 </span>
               )}
               <button
@@ -319,7 +338,188 @@ export default function MindMapRightPanel({
             </div>
           </div>
 
-          {selectedEdge ? (
+          {isMultiSelect ? (
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+              <div
+                className="p-3 rounded-xl border gw-divider text-xs text-[var(--gw-text-muted)] leading-relaxed"
+                style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
+              >
+                <p className="font-bold text-[var(--gw-text)]">
+                  เลือกอยู่ {selectedNodes.length} โหนด
+                </p>
+                <p className="text-[11px] mt-0.5">
+                  ทุกค่าที่ปรับด้านล่างจะถูกนำไปใช้กับทุกโหนดที่เลือกพร้อมกัน (กด Ctrl+Z ย้อนกลับได้)
+                </p>
+              </div>
+
+              {/* Bulk Shape Picker */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                  <Square className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                  รูปร่างกล่อง
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {NODE_SHAPE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onBulkUpdateNodes?.({ shape: opt.value })}
+                      className="gw-button min-h-[38px] rounded-xl text-[11px] font-semibold cursor-pointer hover:bg-[var(--gw-accent)] hover:text-white transition-colors"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bulk Background Color */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                  <Palette className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                  สีพื้นหลัง
+                </label>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {NODE_COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => onBulkUpdateNodes?.({ color: c })}
+                      aria-label={`เปลี่ยนสีพื้นหลังทั้งหมดเป็น ${c}`}
+                      className="h-7 rounded-lg border border-slate-300/60 transition-transform flex items-center justify-center cursor-pointer hover:scale-105"
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                  <label
+                    className="h-7 rounded-lg border border-dashed border-[var(--gw-border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden text-xs font-bold text-[var(--gw-text-muted)]"
+                    title="เลือกสีพื้นหลังเอง"
+                  >
+                    <input
+                      type="color"
+                      defaultValue="#0f766e"
+                      onChange={(e) => onBulkUpdateNodes?.({ color: e.target.value })}
+                      className="opacity-0 absolute inset-0 cursor-pointer"
+                    />
+                    +
+                  </label>
+                </div>
+              </div>
+
+              {/* Bulk Text Color */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)]">สีตัวอักษร</label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {TEXT_COLOR_PRESETS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onBulkUpdateNodes?.({ textColor: opt.value })}
+                      className="gw-button px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer hover:bg-[var(--gw-accent)] hover:text-white transition-colors"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  <label
+                    className="w-7 h-7 rounded-lg border border-dashed border-[var(--gw-border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden text-xs font-bold text-[var(--gw-text-muted)]"
+                    title="เลือกสีตัวอักษรเอง"
+                  >
+                    <input
+                      type="color"
+                      defaultValue="#0f172a"
+                      onChange={(e) => onBulkUpdateNodes?.({ textColor: e.target.value })}
+                      className="opacity-0 absolute inset-0 cursor-pointer"
+                    />
+                    +
+                  </label>
+                </div>
+              </div>
+
+              {/* Bulk Border Style & Color */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)]">เส้นขอบกล่อง</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {BORDER_STYLE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onBulkUpdateNodes?.({ borderStyle: opt.value })}
+                      className="gw-button min-h-[34px] rounded-xl text-[11px] font-semibold cursor-pointer hover:bg-[var(--gw-accent)] hover:text-white transition-colors"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-8 gap-1 pt-1">
+                  {BORDER_COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => onBulkUpdateNodes?.({ borderColor: c })}
+                      className="h-6 rounded-md border border-slate-300/60 cursor-pointer hover:scale-105 transition-transform"
+                      style={{ backgroundColor: c }}
+                      aria-label={`เลือกสีขอบ ${c}`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Bulk Font Size & Weight */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                  ขนาดและน้ำหนักตัวอักษร
+                </label>
+                <div className="grid grid-cols-6 gap-1">
+                  {FONT_SIZE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onBulkUpdateNodes?.({ fontSize: opt.value })}
+                      className="gw-button min-h-[36px] rounded-lg text-[11px] font-semibold cursor-pointer hover:bg-[var(--gw-accent)] hover:text-white transition-colors"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onBulkUpdateNodes?.({ fontWeight: 'bold' })}
+                    className="gw-button min-h-[36px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Bold className="w-3.5 h-3.5" />
+                    ตัวหนา
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onBulkUpdateNodes?.({ fontWeight: 'normal' })}
+                    className="gw-button min-h-[36px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    ตัวปกติ
+                  </button>
+                </div>
+              </div>
+
+              {/* Bulk Actions */}
+              <div className="pt-2 border-t gw-divider space-y-2">
+                <button
+                  type="button"
+                  onClick={onBulkDeleteNodes}
+                  disabled={selectedNodes.filter((n) => n.id !== 'root').length === 0}
+                  className="w-full min-h-[40px] py-2 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/30 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  ลบโหนดที่เลือก ({selectedNodes.filter((n) => n.id !== 'root').length})
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="gw-button w-full min-h-[38px] rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  ยกเลิกการเลือก
+                </button>
+              </div>
+            </div>
+          ) : selectedEdge ? (
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">
               {/* Edge Label */}
               <div className="space-y-1.5">

@@ -8,6 +8,7 @@ import {
   MiniMap,
   Background,
   ConnectionMode,
+  SelectionMode,
   useNodesState,
   useEdgesState,
   addEdge,
@@ -28,6 +29,7 @@ import MindMapLeftPanel from '@/components/mindmap/MindMapLeftPanel';
 import MindMapRightPanel from '@/components/mindmap/MindMapRightPanel';
 import ExportModal from '@/components/mindmap/ExportModal';
 import ShareModal from '@/components/mindmap/ShareModal';
+import BulkStyleToolbar from '@/components/mindmap/BulkStyleToolbar';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { initialMindMapData } from '@/data/mockMindMaps';
 import { useAuth } from '@/hooks/useAuth';
@@ -390,10 +392,15 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   // Register Custom Node Type
   const nodeTypes: NodeTypes = useMemo(() => ({ custom: CustomNode }), []);
 
-  // Selected objects
+  // Selected objects (supports multi-select via Shift+Click / Shift+Drag box select)
+  const selectedNodes = useMemo(
+    () => nodes.filter((n) => n.selected),
+    [nodes]
+  );
+  const isMultiSelect = selectedNodes.length > 1;
   const selectedNode = useMemo(
-    () => nodes.find((n) => n.id === selectedNodeId) || null,
-    [nodes, selectedNodeId]
+    () => (isMultiSelect ? null : nodes.find((n) => n.id === selectedNodeId) || null),
+    [nodes, selectedNodeId, isMultiSelect]
   );
   const selectedEdge = useMemo(
     () => edges.find((e) => e.id === selectedEdgeId) || null,
@@ -534,6 +541,62 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     },
     [pushHistory, setNodes, markDirty]
   );
+
+  // Bulk update all currently selected nodes (1 Undo step + Auto-save)
+  const handleBulkUpdateNodes = useCallback(
+    (updatedData: Record<string, unknown>) => {
+      if (isReadOnly) return;
+      const selectedIds = new Set(
+        nodesRef.current.filter((n) => n.selected).map((n) => n.id)
+      );
+      if (selectedIds.size === 0) return;
+
+      pushHistory(nodesRef.current, edgesRef.current);
+      setNodes((nds) =>
+        nds.map((node) => {
+          if (!selectedIds.has(node.id)) return node;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              ...updatedData,
+            },
+          };
+        })
+      );
+      markDirty();
+    },
+    [isReadOnly, pushHistory, setNodes, markDirty]
+  );
+
+  // Bulk delete all selected nodes except root (1 Undo step + Auto-save)
+  const handleBulkDeleteNodes = useCallback(() => {
+    if (isReadOnly) return;
+    const selectedIds = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+    const deletableIds = new Set(selectedIds.filter((nid) => nid !== 'root'));
+    if (deletableIds.size === 0) {
+      if (selectedIds.includes('root')) {
+        setRootDeleteAlertOpen(true);
+      }
+      return;
+    }
+
+    pushHistory(nodesRef.current, edgesRef.current);
+    setNodes((nds) => nds.filter((n) => !deletableIds.has(n.id)));
+    setEdges((eds) =>
+      eds.filter((e) => !deletableIds.has(e.source) && !deletableIds.has(e.target))
+    );
+    setSelectedNodeId('root');
+    setSelectedEdgeId(null);
+    markDirty();
+  }, [isReadOnly, pushHistory, setNodes, setEdges, markDirty]);
+
+  // Clear all node/edge selections
+  const handleClearSelection = useCallback(() => {
+    setNodes((nds) => nds.map((n) => (n.selected ? { ...n, selected: false } : n)));
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+  }, [setNodes]);
 
   // Duplicate Node (Canva Ctrl+D / toolbar button)
   const handleDuplicateNode = useCallback(
@@ -1083,13 +1146,22 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         data: {
           ...n.data,
           readOnly: isReadOnly,
+          hideToolbar: isMultiSelect,
           onAddChild: isReadOnly ? undefined : handleAddChildFromNode,
           onUpdateNode: isReadOnly ? undefined : handleInlineUpdateNode,
           onDuplicateNode: isReadOnly ? undefined : handleDuplicateNode,
           onDeleteNode: isReadOnly ? undefined : handleDeleteNode,
         },
       })),
-    [nodes, isReadOnly, handleAddChildFromNode, handleInlineUpdateNode, handleDuplicateNode, handleDeleteNode]
+    [
+      nodes,
+      isReadOnly,
+      isMultiSelect,
+      handleAddChildFromNode,
+      handleInlineUpdateNode,
+      handleDuplicateNode,
+      handleDeleteNode,
+    ]
   );
 
   // Highlight selected edge visually
@@ -1245,7 +1317,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             fitView
             snapToGrid
             snapGrid={[12, 12]}
+            selectionKeyCode="Shift"
             multiSelectionKeyCode="Shift"
+            selectionMode={SelectionMode.Partial}
             panOnDrag
             zoomOnPinch
             panOnScroll
@@ -1310,6 +1384,16 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             </div>
           )}
 
+          {/* Floating Bulk Style Toolbar (when 2+ nodes are selected) */}
+          {!isReadOnly && isMultiSelect && (
+            <BulkStyleToolbar
+              selectedNodes={selectedNodes}
+              onBulkUpdate={handleBulkUpdateNodes}
+              onBulkDelete={handleBulkDeleteNodes}
+              onClearSelection={handleClearSelection}
+            />
+          )}
+
           {/* Theme shuffle toast */}
           {themeToast && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-semibold shadow-lg whitespace-nowrap animate-in fade-in slide-in-from-top-2 duration-200">
@@ -1337,10 +1421,14 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         {!isReadOnly && (
           <div className="hidden md:block h-full">
             <MindMapRightPanel
-              key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
+              key={`${isMultiSelect ? `bulk-${selectedNodes.length}` : selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
               selectedNode={selectedNode}
+              selectedNodes={selectedNodes}
               selectedEdge={selectedEdge}
               onUpdateNode={handleUpdateNode}
+              onBulkUpdateNodes={handleBulkUpdateNodes}
+              onBulkDeleteNodes={handleBulkDeleteNodes}
+              onClearSelection={handleClearSelection}
               onDuplicateNode={handleDuplicateNode}
               onDeleteNode={handleDeleteNode}
               onUpdateEdge={handleUpdateEdge}
@@ -1386,10 +1474,14 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
                 />
               ) : (
                 <MindMapRightPanel
-                  key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
+                  key={`${isMultiSelect ? `bulk-${selectedNodes.length}` : selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
                   selectedNode={selectedNode}
+                  selectedNodes={selectedNodes}
                   selectedEdge={selectedEdge}
                   onUpdateNode={handleUpdateNode}
+                  onBulkUpdateNodes={handleBulkUpdateNodes}
+                  onBulkDeleteNodes={handleBulkDeleteNodes}
+                  onClearSelection={handleClearSelection}
                   onDuplicateNode={handleDuplicateNode}
                   onDeleteNode={handleDeleteNode}
                   onUpdateEdge={handleUpdateEdge}
