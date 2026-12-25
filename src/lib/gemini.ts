@@ -425,7 +425,7 @@ export interface ChatWithDocumentResult {
   modelUsed: string;
 }
 
-const MAX_CHAT_DOC_CHARS = 18_000;
+const MAX_CHAT_DOC_CHARS = 40_000;
 const MAX_CHAT_HISTORY = 10;
 
 async function runWithGeminiPool<T>(
@@ -548,15 +548,20 @@ export async function analyzeDocumentWithGemini(
   }, 'ไม่สามารถวิเคราะห์เอกสารด้วย Gemini AI ได้ในขณะนี้');
 }
 
+function hasValidDocumentContext(docCtx?: ChatDocumentContext | null): boolean {
+  return Boolean(
+    docCtx &&
+      ((docCtx.overview && docCtx.overview.trim()) ||
+        (docCtx.extractedText && docCtx.extractedText.trim()) ||
+        (docCtx.summary && docCtx.summary.length > 0) ||
+        (docCtx.topics && docCtx.topics.length > 0) ||
+        (docCtx.keywords && docCtx.keywords.length > 0))
+  );
+}
+
 function buildChatPrompt(input: ChatWithDocumentInput): string {
   const docCtx = input.documentContext;
-  const hasDoc = Boolean(
-    docCtx &&
-      (docCtx.name ||
-        docCtx.overview ||
-        docCtx.extractedText ||
-        (docCtx.summary && docCtx.summary.length > 0))
-  );
+  const hasDoc = hasValidDocumentContext(docCtx);
 
   const docParts: string[] = [];
   if (hasDoc && docCtx) {
@@ -579,7 +584,7 @@ function buildChatPrompt(input: ChatWithDocumentInput): string {
     if (docCtx.extractedText && docCtx.extractedText.trim()) {
       const clipped =
         docCtx.extractedText.length > MAX_CHAT_DOC_CHARS
-          ? `${docCtx.extractedText.slice(0, MAX_CHAT_DOC_CHARS)}\n[...ตัดข้อความส่วนที่เหลือเพื่อประหยัดบริบท...]`
+          ? `${docCtx.extractedText.slice(0, MAX_CHAT_DOC_CHARS)}\n[...ตัดข้อความส่วนที่เหลือเนื่องจากความยาวเกินกำหนด...]`
           : docCtx.extractedText;
       docParts.push(`เนื้อหาเต็มจากเอกสาร:\n"""\n${clipped}\n"""`);
     }
@@ -596,23 +601,25 @@ function buildChatPrompt(input: ChatWithDocumentInput): string {
           .join('\n')
       : 'ยังไม่มีประวัติการสนทนาก่อนหน้า';
 
-  return `คุณคือ "AI Study Assistant" ผู้ช่วยการเรียนสำหรับนักเรียน นักศึกษา และนักวิจัยในแอปพลิเคชัน MindMap AI
+  return `คุณคือ "AI Study Assistant" ในโหมดอ้างอิงเฉพาะเอกสาร (Strict Document-Only Grounding) ของแอปพลิเคชัน MindMap AI
 จงตอบคำถามของผู้ใช้เป็นภาษาไทยที่ชัดเจน กระชับ อ่านง่าย (สามารถใช้ **ตัวหนา** เน้นคำสำคัญ และแบ่งข้อเป็น bullet ได้)
 
-ข้อกำหนดสำคัญ:
-1. ${
-    hasDoc
-      ? 'ให้ตอบคำถามโดยอ้างอิงเนื้อหาจากเอกสารที่แนบมาด้านล่างเป็นหลัก หากคำถามอยู่นอกเหนือจากเนื้อหาในเอกสาร ให้แจ้งผู้ใช้อย่างสุภาพว่าไม่มีข้อมูลนี้ระบุโดยตรงในเอกสาร และช่วยอธิบายความรู้ทั่วไปเพิ่มเติมอย่างกระชับได้'
-      : 'ขณะนี้ผู้ใช้ไม่ได้เลือกเอกสารอ้างอิง ให้ช่วยตอบคำถามด้านการเรียนและสรุปความรู้ทั่วไปอย่างชัดเจนและกระชับ'
-  }
-2. เสนอคำถามแนะนำต่อยอด (suggestedActions) จำนวน 2 ถึง 3 ข้อ ที่สั้น กระชับ และเกี่ยวข้องกับบทสนทนาหรือเอกสารนี้
-3. ตอบกลับเป็น JSON Object ที่ถูกต้องเท่านั้น (ห้ามมีข้อความอื่นนอก JSON) ตามรูปแบบนี้:
+กฎเหล็ก (ต้องปฏิบัติตามอย่างเคร่งครัด):
+1. ใช้เฉพาะข้อเท็จจริงและข้อมูลที่ปรากฏอยู่ใน "บริบทเอกสารอ้างอิง" ด้านล่างนี้เท่านั้น (overview, topics, keywords, summary และ extractedText)
+2. ห้ามใช้ความรู้ภายนอก ห้ามคาดเดา ห้ามตีความเสริมเกินเนื้อหา และห้ามแต่งข้อมูลขึ้นมาเองโดยเด็ดขาด แม้จะเป็นเรื่องทั่วไปหรือคำถามง่าย ๆ ที่คุณรู้คำตอบก็ตาม
+3. หากคำถามไม่มีคำตอบหรืออยู่นอกเหนือจากเนื้อหาในเอกสารที่ให้มา ให้ตอบอย่างสุภาพว่า "ไม่พบข้อมูลดังกล่าวในเอกสารนี้" และแนะนำให้ผู้ใช้ถามเกี่ยวกับหัวข้อที่มีอยู่ในเอกสารนี้แทน (ห้ามแอบตอบคำถามนอกเรื่องต่อท้าย)
+4. หากมีการอ้างถึงคำสำคัญหรือหัวข้อ ให้คงความถูกต้องตรงตามเอกสารเท่านั้น
+5. สร้างคำถามแนะนำต่อยอด (suggestedActions) จำนวน 2 ถึง 3 ข้อ ที่สั้น กระชับ และ **สามารถหาคำตอบได้จริงจากเนื้อหาในเอกสารนี้เท่านั้น**
+6. ตอบกลับเป็น JSON Object ที่ถูกต้องเท่านั้น (ห้ามมีข้อความอื่นนอก JSON) ตามรูปแบบนี้:
 {
   "reply": "คำตอบภาษาไทย...",
   "suggestedActions": ["คำถามแนะนำ 1", "คำถามแนะนำ 2", "คำถามแนะนำ 3"]
 }
 
-${hasDoc ? `บริบทเอกสารอ้างอิง:\n${docParts.join('\n\n')}\n\n` : ''}ประวัติการสนทนาล่าสุด:
+บริบทเอกสารอ้างอิง (แหล่งข้อมูลเดียวที่อนุญาตให้ใช้):
+${docParts.join('\n\n')}
+
+ประวัติการสนทนาล่าสุด:
 ${historyText}
 
 คำถามล่าสุดของผู้ใช้:
@@ -622,6 +629,10 @@ ${historyText}
 export async function chatWithDocumentGemini(
   input: ChatWithDocumentInput
 ): Promise<ChatWithDocumentResult> {
+  if (!hasValidDocumentContext(input.documentContext)) {
+    throw new Error('กรุณาเลือกเอกสารอ้างอิงที่มีเนื้อหาก่อนส่งคำถาม');
+  }
+
   const prompt = buildChatPrompt(input);
 
   return runWithGeminiPool(async (ai, model) => {
@@ -630,7 +641,7 @@ export async function chatWithDocumentGemini(
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
-        temperature: 0.4,
+        temperature: 0.15,
       },
     });
 

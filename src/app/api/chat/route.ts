@@ -63,6 +63,22 @@ export async function POST(request: Request) {
       };
     }
 
+    const hasDocContent = Boolean(
+      documentContext &&
+        ((documentContext.overview && documentContext.overview.trim()) ||
+          (documentContext.extractedText && documentContext.extractedText.trim()) ||
+          (documentContext.summary && documentContext.summary.length > 0) ||
+          (documentContext.topics && documentContext.topics.length > 0) ||
+          (documentContext.keywords && documentContext.keywords.length > 0))
+    );
+
+    if (!hasDocContent) {
+      return NextResponse.json(
+        { error: 'กรุณาเลือกหรืออัปโหลดเอกสารอ้างอิงก่อนส่งคำถาม (โหมดอ้างอิงเฉพาะเอกสาร)' },
+        { status: 400 }
+      );
+    }
+
     const history: ChatHistoryMessageInput[] = Array.isArray(payload.history)
       ? payload.history
           .filter(

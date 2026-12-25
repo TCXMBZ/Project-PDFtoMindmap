@@ -54,12 +54,9 @@ function buildWelcomeMessage(doc: DocumentItem | null): ChatMessage {
     return {
       id: 'welcome',
       sender: 'ai',
-      text: 'สวัสดีครับ! ผมคือ **AI Study Assistant** ผู้ช่วยการเรียนของคุณ\n\nคุณสามารถเลือกเอกสารทางด้านซ้ายเพื่อให้ผมตอบคำถามอ้างอิงจากเนื้อหาจริง หรือพิมพ์คำถามด้านการเรียนทั่วไปได้เลยครับ',
+      text: 'สวัสดีครับ! ขณะนี้แชทอยู่ใน **โหมดอ้างอิงเฉพาะเอกสาร**\n\nกรุณาเลือกเอกสารทางด้านซ้าย (หรืออัปโหลดเอกสารใหม่หากยังไม่มีไฟล์) เพื่อให้ผมตอบคำถามเฉพาะจากเนื้อหาในเอกสารนั้นเท่านั้นครับ',
       timestamp: 'พร้อมสนทนา',
-      suggestedActions: [
-        'แนะนำวิธีสรุปบทเรียนให้จำได้แม่นยำ',
-        'เทคนิคการแบ่งหัวข้อสำหรับสร้าง Mind Map',
-      ],
+      suggestedActions: [],
     };
   }
 
@@ -79,7 +76,7 @@ function buildWelcomeMessage(doc: DocumentItem | null): ChatMessage {
   return {
     id: `welcome-${doc.id}`,
     sender: 'ai',
-    text: `สวัสดีครับ! ผมพร้อมตอบคำถามจากเอกสาร **${doc.name}** แล้ว\n\nสามารถถามเกี่ยวกับเนื้อหา คำศัพท์ หรือขอให้สรุปหัวข้อย่อยได้เลยครับ`,
+    text: `สวัสดีครับ! ผมพร้อมตอบคำถามเฉพาะจากเนื้อหาในเอกสาร **${doc.name}** เท่านั้น\n\nหากคำถามอยู่นอกเนื้อหาเอกสาร ผมจะแจ้งให้ทราบโดยไม่เดาหรือแต่งข้อมูลเพิ่มเติมครับ`,
     timestamp: 'พร้อมสนทนา',
     suggestedActions: actions.slice(0, 3),
   };
@@ -217,11 +214,16 @@ function ChatContent() {
         'คำสำคัญและประเด็นหลักคืออะไร',
         'ออกคำถามทบทวน 3 ข้อ',
       ]
-    : ['แนะนำวิธีสรุปบทเรียน', 'วิธีจัดโครงสร้าง Mind Map'];
+    : [];
 
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend ?? inputText).trim();
     if (!text || isTyping) return;
+
+    if (!currentDoc) {
+      setErrorMsg('กรุณาเลือกหรืออัปโหลดเอกสารอ้างอิงก่อนส่งคำถาม (โหมดอ้างอิงเฉพาะเอกสาร)');
+      return;
+    }
 
     setErrorMsg('');
     const targetDocId = selectedDocId;
@@ -377,27 +379,18 @@ function ChatContent() {
           </div>
 
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {/* General Study Chat option */}
-            <button
-              type="button"
-              onClick={() => setSelectedDocId('')}
-              className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
-                selectedDocId === ''
-                  ? 'bg-[var(--gw-accent-soft)] border-[var(--gw-accent)] text-[var(--gw-text)]'
-                  : 'border-transparent hover:border-[var(--gw-border)] hover:bg-[var(--gw-accent-soft)]/30 text-[var(--gw-text-muted)]'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 mb-1">
-                <MessageSquareText className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-                <span className="text-[10px] font-bold uppercase text-[var(--gw-accent)]">
-                  General
+            {/* Strict document grounding notice */}
+            <div className="p-3 rounded-xl border border-[var(--gw-border)] bg-[var(--gw-accent-soft)]/50 space-y-1">
+              <div className="flex items-center gap-1.5">
+                <MessageSquareText className="w-3.5 h-3.5 text-[var(--gw-accent)] shrink-0" />
+                <span className="text-[11px] font-bold text-[var(--gw-accent)]">
+                  โหมดอ้างอิงเฉพาะเอกสาร
                 </span>
               </div>
-              <p className="text-xs font-semibold text-[var(--gw-text)]">สนทนาทั่วไป (ไม่ผูกเอกสาร)</p>
-              <p className="text-[11px] text-[var(--gw-text-muted)] line-clamp-2 mt-0.5 leading-relaxed">
-                ถามคำถามด้านการเรียนหรือสรุปความรู้ทั่วไปได้ทันที
+              <p className="text-[11px] text-[var(--gw-text-muted)] leading-relaxed">
+                AI จะตอบคำถามจากเนื้อหาในเอกสารที่คุณเลือกเท่านั้น ไม่เดาหรือดึงความรู้ภายนอกมาเสริม
               </p>
-            </button>
+            </div>
 
             {isLoadingDocs ? (
               <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-[var(--gw-text-muted)]">
@@ -472,13 +465,17 @@ function ChatContent() {
                 <Bot className="w-5 h-5" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-sm text-[var(--gw-text)] truncate">
                     AI Study Assistant
                   </span>
                   <span className="gw-positive text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--gw-positive)] animate-pulse" />
                     Gemini AI
+                  </span>
+                  <span className="gw-badge text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0">
+                    <FileText className="w-3 h-3" />
+                    โหมดอ้างอิงเฉพาะเอกสาร
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-[var(--gw-text-muted)] min-w-0">
@@ -491,7 +488,7 @@ function ChatContent() {
                     className="w-full max-w-[180px] sm:max-w-xs font-semibold text-[var(--gw-text)] bg-transparent hover:text-[var(--gw-accent)] cursor-pointer focus:outline-none truncate"
                   >
                     <option value="" className="bg-[var(--gw-bg)] text-[var(--gw-text)]">
-                      สนทนาทั่วไป (ไม่ผูกเอกสาร)
+                      -- กรุณาเลือกเอกสารอ้างอิง --
                     </option>
                     {documents.map((doc) => (
                       <option
@@ -641,7 +638,7 @@ function ChatContent() {
           </div>
 
           {/* Quick suggested questions chips above input */}
-          {messages.length > 1 && (
+          {messages.length > 1 && quickChips.length > 0 && (
             <div className="px-4 sm:px-6 pb-2">
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
                 <span className="text-[11px] font-semibold text-[var(--gw-text-muted)] shrink-0">
@@ -667,6 +664,28 @@ function ChatContent() {
             className="p-4 sm:p-5 border-t gw-divider shrink-0"
             style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
           >
+            {!isLoadingDocs && !currentDoc && (
+              <div className="mb-3 p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--gw-text)]">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <span>
+                    {documents.length === 0
+                      ? 'คุณยังไม่มีเอกสารในคลัง กรุณาอัปโหลดเอกสารก่อนเริ่มถาม-ตอบในโหมดอ้างอิงเฉพาะเอกสาร'
+                      : 'กรุณาเลือกเอกสารอ้างอิงด้านซ้ายหรือจากเมนูด้านบนก่อนส่งคำถาม'}
+                  </span>
+                </div>
+                {documents.length === 0 && (
+                  <Link
+                    href="/documents/upload"
+                    className="gw-button-primary inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold shrink-0"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    อัปโหลดเอกสาร
+                  </Link>
+                )}
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -680,21 +699,21 @@ function ChatContent() {
                   type="text"
                   placeholder={
                     currentDoc
-                      ? `ถามคำถามเกี่ยวกับ "${currentDoc.name}"...`
-                      : 'พิมพ์คำถามด้านการเรียนหรือขอให้ AI สรุปหัวข้อ...'
+                      ? `ถามคำถามเฉพาะเนื้อหาใน "${currentDoc.name}"...`
+                      : 'กรุณาเลือกหรืออัปโหลดเอกสารอ้างอิงก่อนส่งคำถาม...'
                   }
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  disabled={isTyping}
-                  className="w-full h-12 pl-4 pr-4 text-xs sm:text-sm bg-transparent focus:outline-none text-[var(--gw-text)] placeholder-[var(--gw-text-subtle)]"
+                  disabled={isTyping || !currentDoc}
+                  className="w-full h-12 pl-4 pr-4 text-xs sm:text-sm bg-transparent focus:outline-none text-[var(--gw-text)] placeholder-[var(--gw-text-subtle)] disabled:opacity-60"
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={!inputText.trim() || isTyping}
+                disabled={!inputText.trim() || isTyping || !currentDoc}
                 className={`h-12 px-5 rounded-2xl font-semibold text-xs sm:text-sm transition flex items-center gap-1.5 ${
-                  inputText.trim() && !isTyping
+                  inputText.trim() && !isTyping && currentDoc
                     ? 'gw-button-primary shadow-sm cursor-pointer'
                     : 'gw-button opacity-45 cursor-not-allowed'
                 }`}
