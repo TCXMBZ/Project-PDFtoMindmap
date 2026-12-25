@@ -1,5 +1,4 @@
 import { MarkerType, type Edge, type Node } from '@xyflow/react';
-import { routeEdgesToNearestHandles } from './mindmapRouting';
 import type {
   EdgeShapeType,
   NodeBorderStyle,
@@ -237,7 +236,67 @@ interface ForestInfo {
   treeChildren: Map<string, string[]>;
 }
 
+/**
+ * Extract leading numeric order from label (e.g. "1. Title", "10) Title")
+ * or trailing/embedded number in node ID (e.g. "branch-2", "sub-1-3")
+ * so children always sort naturally as 1 -> 2 -> 3 -> ... -> 10.
+ */
+function getNaturalOrderKey(node: Node | undefined): {
+  hasNum: boolean;
+  primary: number;
+  secondary: number;
+  label: string;
+} {
+  if (!node) {
+    return { hasNum: false, primary: Number.MAX_SAFE_INTEGER, secondary: Number.MAX_SAFE_INTEGER, label: '' };
+  }
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const label = String(data.label || '').trim();
+
+  // 1. Leading number in label: "1.", "2)", "10 -", "1 "
+  const labelMatch = label.match(/^(\d+)(?:\s*[.)\-:]|\s)/);
+  if (labelMatch) {
+    return {
+      hasNum: true,
+      primary: parseInt(labelMatch[1], 10),
+      secondary: 0,
+      label,
+    };
+  }
+
+  // 2. Numeric segments in id: "branch-3" or "sub-2-4"
+  const idMatches = node.id.match(/\d+/g);
+  if (idMatches && idMatches.length > 0) {
+    return {
+      hasNum: true,
+      primary: parseInt(idMatches[0], 10),
+      secondary: idMatches.length > 1 ? parseInt(idMatches[1], 10) : 0,
+      label,
+    };
+  }
+
+  return {
+    hasNum: false,
+    primary: Number.MAX_SAFE_INTEGER,
+    secondary: Number.MAX_SAFE_INTEGER,
+    label,
+  };
+}
+
+function compareNodesNaturally(aId: string, bId: string, nodeMap: Map<string, Node>): number {
+  const ka = getNaturalOrderKey(nodeMap.get(aId));
+  const kb = getNaturalOrderKey(nodeMap.get(bId));
+  if (ka.hasNum && kb.hasNum) {
+    if (ka.primary !== kb.primary) return ka.primary - kb.primary;
+    if (ka.secondary !== kb.secondary) return ka.secondary - kb.secondary;
+  } else if (ka.hasNum !== kb.hasNum) {
+    return ka.hasNum ? -1 : 1;
+  }
+  return ka.label.localeCompare(kb.label, 'th', { numeric: true });
+}
+
 function buildSpanningForest(nodes: Node[], edges: Edge[]): ForestInfo {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const nodeIds = new Set(nodes.map((n) => n.id));
   const childrenMap = new Map<string, string[]>();
   const inDegree = new Map<string, number>();
@@ -255,6 +314,11 @@ function buildSpanningForest(nodes: Node[], edges: Edge[]): ForestInfo {
         inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
       }
     }
+  }
+
+  // Sort every parent's children naturally (1 -> 2 -> 3 -> ... -> 10)
+  for (const [, list] of childrenMap.entries()) {
+    list.sort((a, b) => compareNodesNaturally(a, b, nodeMap));
   }
 
   const roots: string[] = [];
@@ -422,12 +486,10 @@ export function computeMindMapLayout(
     const rootSize = sizes.get(mainRootId) ?? { width: 260, height: 92 };
     const mainChildren = treeChildren.get(mainRootId) || [];
 
-    const rightIds: string[] = [];
-    const leftIds: string[] = [];
-    mainChildren.forEach((cid, idx) => {
-      if (idx % 2 === 0) rightIds.push(cid);
-      else leftIds.push(cid);
-    });
+    // First half (1, 2, 3...) on the right top-to-bottom; second half (4, 5, 6...) on the left top-to-bottom
+    const splitIndex = Math.ceil(mainChildren.length / 2);
+    const rightIds: string[] = mainChildren.slice(0, splitIndex);
+    const leftIds: string[] = mainChildren.slice(splitIndex);
 
     const getDepthColumnGap = (dir: 1 | -1) => dir * (260 + H_GAP_TREE);
 
@@ -633,30 +695,52 @@ export function computeMindMapLayout(
       })
     : edges;
 
-  // Enforce clean directional handles for top-down / right-tree, nearest-side for balanced
+  // Enforce strict directional handles per layout so edges never cross through middle boxes
   const nodeMap = new Map(resolvedNodes.map((n) => [n.id, n]));
   const routedEdges =
-    layout === 'top-down' && options?.resetManualHandles
-      ? preparedEdges.map((edge) => {
-          const src = nodeMap.get(edge.source);
-          const tgt = nodeMap.get(edge.target);
-          if (!src || !tgt) return edge;
-          const isDown = tgt.position.y >= src.position.y;
-          return {
-            ...edge,
-            sourceHandle: isDown ? 'bottom' : 'top',
-            targetHandle: isDown ? 'top' : 'bottom',
-            zIndex: 0,
-          };
-        })
-      : layout === 'right-tree' && options?.resetManualHandles
+    layout === 'top-down'
+      ? preparedEdges.map((edge) => ({
+          ...edge,
+          sourceHandle: 'bottom',
+          targetHandle: 'top',
+          zIndex: 0,
+          data: {
+            ...((edge.data ?? {}) as Record<string, unknown>),
+            manualHandles: true,
+          },
+        }))
+      : layout === 'right-tree'
         ? preparedEdges.map((edge) => ({
             ...edge,
             sourceHandle: 'right',
             targetHandle: 'left',
             zIndex: 0,
+            data: {
+              ...((edge.data ?? {}) as Record<string, unknown>),
+              manualHandles: true,
+            },
           }))
-        : routeEdgesToNearestHandles(resolvedNodes, preparedEdges);
+        : (() => {
+            // balanced: right side uses right -> left, left side uses left -> right
+            const mainRoot = nodeMap.get(forestRoots[0]);
+            const rootCenterX = mainRoot
+              ? mainRoot.position.x + (sizes.get(mainRoot.id)?.width ?? 260) / 2
+              : 0;
+            return preparedEdges.map((edge) => {
+              const src = nodeMap.get(edge.source);
+              const tgt = nodeMap.get(edge.target);
+              if (!src || !tgt) return edge;
+              const srcCenterX = src.position.x + (sizes.get(src.id)?.width ?? 244) / 2;
+              const tgtCenterX = tgt.position.x + (sizes.get(tgt.id)?.width ?? 244) / 2;
+              const isRightBranch = tgtCenterX >= srcCenterX || (edge.source === forestRoots[0] && tgtCenterX >= rootCenterX);
+              return {
+                ...edge,
+                sourceHandle: isRightBranch ? 'right' : 'left',
+                targetHandle: isRightBranch ? 'left' : 'right',
+                zIndex: 0,
+              };
+            });
+          })();
 
   return {
     nodes: resolvedNodes,

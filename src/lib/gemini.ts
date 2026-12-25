@@ -211,148 +211,83 @@ function buildMindMapGraph(
   const rootLabel = (payload.rootLabel || payload.title || fallbackTitle).trim().slice(0, 60);
   const rootDescription = (payload.rootDescription || payload.overview || '').trim().slice(0, 140);
 
-  const nodes: Node[] = [];
+  const nodes: Node[] = [
+    {
+      id: 'root',
+      type: 'custom',
+      position: { x: 0, y: 0 },
+      data: {
+        label: rootLabel,
+        description: rootDescription,
+        level: 'root',
+        color: '#0f766e',
+        fontSize: '16px',
+      },
+    },
+  ];
   const edges: Edge[] = [];
 
-  const leftBranches: Array<{ branch: RawBranchInput; originalIndex: number }> = [];
-  const rightBranches: Array<{ branch: RawBranchInput; originalIndex: number }> = [];
-
+  // Push branches and subtopics sequentially in natural order (1 -> 2 -> 3 -> ...)
   safeBranches.forEach((branch, idx) => {
-    if (idx % 2 === 0) {
-      rightBranches.push({ branch, originalIndex: idx });
-    } else {
-      leftBranches.push({ branch, originalIndex: idx });
-    }
-  });
+    const branchId = `branch-${idx + 1}`;
+    const color = BRANCH_COLORS[idx % BRANCH_COLORS.length];
+    const branchLabel = (branch.label || `หัวข้อที่ ${idx + 1}`).trim().slice(0, 55);
+    const branchDesc = (branch.description || '').trim().slice(0, 120);
 
-  const SUBTOPIC_GAP_Y = 122;
-  const BRANCH_GROUP_GAP_Y = 72;
-  const BRANCH_OFFSET_X = 360;
-  const SUBTOPIC_OFFSET_X = 330;
-  const ROOT_X = 620;
+    nodes.push({
+      id: branchId,
+      type: 'custom',
+      position: { x: 0, y: 0 },
+      data: {
+        label: `${idx + 1}. ${branchLabel}`,
+        description: branchDesc,
+        level: 'branch',
+        color,
+        fontSize: '14px',
+      },
+    });
 
-  const calculateBranchHeight = (branch: RawBranchInput): number => {
-    const subCount = Math.min(Array.isArray(branch.subtopics) ? branch.subtopics.length : 0, 5);
-    return Math.max(100, subCount * SUBTOPIC_GAP_Y);
-  };
+    edges.push({
+      id: `e-root-${branchId}`,
+      source: 'root',
+      target: branchId,
+      type: 'default',
+      zIndex: 0,
+      animated: true,
+      style: { stroke: color, strokeWidth: 2 },
+    });
 
-  const calculateSideHeight = (items: Array<{ branch: RawBranchInput }>): number => {
-    if (items.length === 0) return 0;
-    const total = items.reduce((sum, item) => sum + calculateBranchHeight(item.branch), 0);
-    return total + (items.length - 1) * BRANCH_GROUP_GAP_Y;
-  };
-
-  const rightTotalH = calculateSideHeight(rightBranches);
-  const leftTotalH = calculateSideHeight(leftBranches);
-  const maxSideH = Math.max(rightTotalH, leftTotalH, 260);
-  const rootCenterY = Math.round(maxSideH / 2);
-
-  nodes.push({
-    id: 'root',
-    type: 'custom',
-    position: { x: ROOT_X, y: rootCenterY },
-    data: {
-      label: rootLabel,
-      description: rootDescription,
-      level: 'root',
-      color: '#0f766e',
-      fontSize: '16px',
-    },
-  });
-
-  const layoutSide = (
-    items: Array<{ branch: RawBranchInput; originalIndex: number }>,
-    direction: 1 | -1
-  ) => {
-    const sideH = calculateSideHeight(items);
-    let cursorY = rootCenterY - sideH / 2;
-
-    for (const { branch, originalIndex } of items) {
-      const groupH = calculateBranchHeight(branch);
-      const branchCenterY = Math.round(cursorY + groupH / 2);
-      const branchId = `branch-${originalIndex + 1}`;
-      const color = BRANCH_COLORS[originalIndex % BRANCH_COLORS.length];
-      const branchLabel = (branch.label || `หัวข้อที่ ${originalIndex + 1}`).trim().slice(0, 55);
-      const branchDesc = (branch.description || '').trim().slice(0, 120);
+    const subtopics = (Array.isArray(branch.subtopics) ? branch.subtopics : []).slice(0, 5);
+    subtopics.forEach((sub, sIdx) => {
+      const subId = `sub-${idx + 1}-${sIdx + 1}`;
+      const subLabel = (sub.label || `ประเด็นย่อย ${sIdx + 1}`).trim().slice(0, 55);
+      const subDesc = (sub.description || '').trim().slice(0, 110);
 
       nodes.push({
-        id: branchId,
+        id: subId,
         type: 'custom',
-        position: {
-          x: ROOT_X + direction * BRANCH_OFFSET_X,
-          y: branchCenterY,
-        },
+        position: { x: 0, y: 0 },
         data: {
-          label: `${originalIndex + 1}. ${branchLabel}`,
-          description: branchDesc,
-          level: 'branch',
-          color,
-          fontSize: '14px',
+          label: subLabel,
+          description: subDesc,
+          level: 'subtopic',
+          color: '#FFFFFF',
+          fontSize: '12px',
         },
       });
-
-      const sourceHandle = direction === 1 ? 'right' : 'left';
-      const targetHandle = direction === 1 ? 'left' : 'right';
 
       edges.push({
-        id: `e-root-${branchId}`,
-        source: 'root',
-        target: branchId,
-        sourceHandle,
-        targetHandle,
+        id: `e-${branchId}-${subId}`,
+        source: branchId,
+        target: subId,
         type: 'default',
         zIndex: 0,
-        animated: true,
-        style: { stroke: color, strokeWidth: 2 },
+        style: { stroke: '#64748b', strokeWidth: 1.75 },
       });
+    });
+  });
 
-      const subtopics = (Array.isArray(branch.subtopics) ? branch.subtopics : []).slice(0, 5);
-      if (subtopics.length > 0) {
-        const subStackH = (subtopics.length - 1) * SUBTOPIC_GAP_Y;
-        const subStartY = branchCenterY - subStackH / 2;
-
-        subtopics.forEach((sub, sIdx) => {
-          const subId = `sub-${originalIndex + 1}-${sIdx + 1}`;
-          const subLabel = (sub.label || `ประเด็นย่อย ${sIdx + 1}`).trim().slice(0, 55);
-          const subDesc = (sub.description || '').trim().slice(0, 110);
-
-          nodes.push({
-            id: subId,
-            type: 'custom',
-            position: {
-              x: ROOT_X + direction * (BRANCH_OFFSET_X + SUBTOPIC_OFFSET_X),
-              y: Math.round(subStartY + sIdx * SUBTOPIC_GAP_Y),
-            },
-            data: {
-              label: subLabel,
-              description: subDesc,
-              level: 'subtopic',
-              color: '#FFFFFF',
-              fontSize: '12px',
-            },
-          });
-
-          edges.push({
-            id: `e-${branchId}-${subId}`,
-            source: branchId,
-            target: subId,
-            sourceHandle,
-            targetHandle,
-            type: 'default',
-            zIndex: 0,
-            style: { stroke: '#64748b', strokeWidth: 1.75 },
-          });
-        });
-      }
-
-      cursorY += groupH + BRANCH_GROUP_GAP_Y;
-    }
-  };
-
-  layoutSide(rightBranches, 1);
-  layoutSide(leftBranches, -1);
-
-  // Run collision-free balanced layout engine based on real Thai/English text dimensions
+  // Run collision-free balanced layout engine (first half right, second half left, natural order)
   const laidOut = computeMindMapLayout(nodes, edges, 'balanced', {
     resetManualHandles: true,
   });
