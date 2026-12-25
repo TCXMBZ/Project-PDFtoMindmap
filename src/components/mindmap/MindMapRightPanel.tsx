@@ -2,28 +2,50 @@
 
 import React, { useRef, useState } from 'react';
 import {
-  Sliders,
-  Palette,
-  Type,
   AlignLeft,
-  ChevronRight,
-  ChevronLeft,
+  ArrowRight,
+  Bold,
   Check,
-  Layers,
-  Minimize2,
-  Maximize2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   GitBranch,
-  Trash2,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Palette,
   RotateCcw,
+  Sliders,
+  Sparkles,
+  Square,
+  Tag,
+  Trash2,
+  Type,
 } from 'lucide-react';
-import type { Edge, Node } from '@xyflow/react';
-import type { EdgeShapeType } from '@/lib/mindmapRouting';
+import { MarkerType, type Edge, type Node } from '@xyflow/react';
+import {
+  BORDER_COLOR_PRESETS,
+  BORDER_STYLE_OPTIONS,
+  EDGE_COLOR_PRESETS,
+  EDGE_PATTERN_OPTIONS,
+  EDGE_SHAPE_OPTIONS,
+  EDGE_THICKNESS_OPTIONS,
+  FONT_SIZE_OPTIONS,
+  NODE_COLOR_PRESETS,
+  NODE_SHAPE_OPTIONS,
+  TEXT_COLOR_PRESETS,
+  detectEdgePattern,
+  type EdgeShapeType,
+  type NodeBorderStyle,
+  type NodeFontWeight,
+  type NodeShape,
+} from '@/lib/mindmapStyles';
 
 const MIN_WIDTH = 200;
 const MAX_WIDTH = 420;
-const DEFAULT_RIGHT_WIDTH = 300;
+const DEFAULT_RIGHT_WIDTH = 304;
 const COMPACT_WIDTH = 216;
-const STANDARD_WIDTH = 300;
+const STANDARD_WIDTH = 304;
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -33,6 +55,8 @@ interface MindMapRightPanelProps {
   selectedNode: Node | null;
   selectedEdge?: Edge | null;
   onUpdateNode: (id: string, updatedData: Record<string, unknown>) => void;
+  onDuplicateNode?: (id: string) => void;
+  onDeleteNode?: (id: string) => void;
   onUpdateEdge?: (id: string, updates: Partial<Edge> & { resetHandles?: boolean }) => void;
   onDeleteEdge?: (id: string) => void;
   isCollapsed: boolean;
@@ -41,35 +65,12 @@ interface MindMapRightPanelProps {
   onWidthChange?: (w: number) => void;
 }
 
-const colorPresets = [
-  '#0f766e', // Teal Accent
-  '#10b981', // Emerald
-  '#6558E8', // Violet
-  '#3B82F6', // Blue
-  '#F4AD43', // Amber
-  '#E65B68', // Rose
-  '#EC4899', // Pink
-  '#1e293b', // Slate Dark
-];
-
-const fontSizeOptions = [
-  { value: '12px', label: '12', title: 'เล็ก (12px)' },
-  { value: '14px', label: '14', title: 'ปกติ (14px)' },
-  { value: '16px', label: '16', title: 'ปานกลาง (16px)' },
-  { value: '18px', label: '18', title: 'ใหญ่ (18px)' },
-  { value: '20px', label: '20', title: 'ใหญ่พิเศษ (20px)' },
-];
-
-const edgeShapeOptions: Array<{ value: EdgeShapeType; label: string; desc: string }> = [
-  { value: 'default', label: 'โค้ง', desc: 'Bezier' },
-  { value: 'smoothstep', label: 'หักมุม', desc: 'SmoothStep' },
-  { value: 'straight', label: 'ตรง', desc: 'Straight' },
-];
-
 export default function MindMapRightPanel({
   selectedNode,
   selectedEdge,
   onUpdateNode,
+  onDuplicateNode,
+  onDeleteNode,
   onUpdateEdge,
   onDeleteEdge,
   isCollapsed,
@@ -77,11 +78,12 @@ export default function MindMapRightPanel({
   width,
   onWidthChange,
 }: MindMapRightPanelProps) {
-  const initialData = (selectedNode?.data ?? {}) as Record<string, unknown>;
-  const [label, setLabel] = useState((initialData.label as string) || '');
-  const [description, setDescription] = useState((initialData.description as string) || '');
-  const [color, setColor] = useState((initialData.color as string) || 'var(--gw-accent)');
-  const [fontSize, setFontSize] = useState((initialData.fontSize as string) || '14px');
+  const nodeData = (selectedNode?.data ?? {}) as Record<string, unknown>;
+  const [label, setLabel] = useState((nodeData.label as string) || '');
+  const [description, setDescription] = useState((nodeData.description as string) || '');
+  const [edgeLabelDraft, setEdgeLabelDraft] = useState(
+    typeof selectedEdge?.label === 'string' ? selectedEdge.label : ''
+  );
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   const [internalWidth, setInternalWidth] = useState(() =>
@@ -101,12 +103,8 @@ export default function MindMapRightPanel({
 
   const updateWidth = (next: number) => {
     const clamped = clampWidth(next);
-    if (onWidthChange) {
-      onWidthChange(clamped);
-    }
-    if (!onWidthChange || width === undefined) {
-      setInternalWidth(clamped);
-    }
+    if (onWidthChange) onWidthChange(clamped);
+    if (!onWidthChange || width === undefined) setInternalWidth(clamped);
   };
 
   const handleToggleWidthPreset = () => {
@@ -149,27 +147,78 @@ export default function MindMapRightPanel({
     }
   };
 
-  const handleApply = (e: React.FormEvent) => {
+  const handleApplyNodeText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedNode) return;
     onUpdateNode(selectedNode.id, {
-      label,
+      label: label.trim() || 'หัวข้อใหม่',
       description,
-      color,
-      fontSize,
     });
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 1500);
   };
 
+  // Current live node properties (always synced with Floating Toolbar!)
+  const currentLevel = String(nodeData.level || 'subtopic');
+  const currentColor =
+    (nodeData.color as string) || (currentLevel === 'root' ? '#0f766e' : '#ffffff');
+  const currentTextColor = (nodeData.textColor as string) || 'auto';
+  const currentBorderColor = (nodeData.borderColor as string) || '#e2e8f0';
+  const currentBorderStyle: NodeBorderStyle =
+    nodeData.borderStyle === 'dashed' || nodeData.borderStyle === 'none'
+      ? nodeData.borderStyle
+      : 'solid';
+  const currentShape: NodeShape =
+    nodeData.shape === 'pill' ||
+    nodeData.shape === 'rectangle' ||
+    nodeData.shape === 'card' ||
+    nodeData.shape === 'soft' ||
+    nodeData.shape === 'rounded'
+      ? nodeData.shape
+      : currentLevel === 'branch'
+        ? 'card'
+        : 'rounded';
+  const currentFontSize = (nodeData.fontSize as string) || (currentLevel === 'root' ? '16px' : currentLevel === 'branch' ? '14px' : '12px');
+  const currentFontWeight: NodeFontWeight =
+    nodeData.fontWeight === 'normal' ? 'normal' : 'bold';
+
+  // Current live edge properties
   const currentEdgeType: EdgeShapeType =
-    selectedEdge?.type === 'smoothstep' || selectedEdge?.type === 'straight'
+    selectedEdge?.type === 'smoothstep' ||
+    selectedEdge?.type === 'straight' ||
+    selectedEdge?.type === 'step'
       ? selectedEdge.type
       : 'default';
-  const currentIsDashed = Boolean(selectedEdge?.style?.strokeDasharray);
+  const currentEdgePattern = detectEdgePattern(selectedEdge?.style?.strokeDasharray);
+  const currentEdgeWidth = Number(selectedEdge?.style?.strokeWidth ?? 1.75);
+  const currentEdgeColor =
+    typeof selectedEdge?.style?.stroke === 'string' &&
+    !selectedEdge.style.stroke.includes('--gw-')
+      ? selectedEdge.style.stroke
+      : '#64748b';
+  const currentHasArrow = Boolean(
+    selectedEdge?.markerEnd &&
+      typeof selectedEdge.markerEnd === 'object' &&
+      (selectedEdge.markerEnd as { type?: string }).type === MarkerType.ArrowClosed
+  );
+  const currentIsAnimated = Boolean(selectedEdge?.animated);
   const currentIsManual = Boolean(
     (selectedEdge?.data as Record<string, unknown> | undefined)?.manualHandles === true
   );
+
+  const handleApplyEdgeLabel = (nextLabel: string) => {
+    if (!selectedEdge) return;
+    const trimmed = nextLabel.trim();
+    onUpdateEdge?.(selectedEdge.id, {
+      label: trimmed || undefined,
+      labelStyle: trimmed
+        ? { fill: '#0f172a', fontWeight: 600, fontSize: 11 }
+        : undefined,
+      labelBgStyle: trimmed
+        ? { fill: '#ffffff', fillOpacity: 0.95 }
+        : undefined,
+    });
+  };
 
   return (
     <div
@@ -245,25 +294,21 @@ export default function MindMapRightPanel({
                 <Sliders className="w-4 h-4 text-[var(--gw-accent)] shrink-0" />
               )}
               <h3 className="font-bold text-xs text-[var(--gw-text)] uppercase tracking-wider truncate">
-                {selectedEdge ? 'Edge Properties' : 'Node Properties'}
+                {selectedEdge ? 'Edge Style' : 'Node Style'}
               </h3>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {!selectedEdge && selectedNode && (
-                <span className="gw-badge text-[11px] font-semibold px-2 py-0.5 rounded-md">
-                  {String((selectedNode.data as Record<string, unknown>)?.level || 'Node')}
+                <span className="gw-badge text-[10px] font-semibold px-2 py-0.5 rounded-md">
+                  {currentLevel}
                 </span>
               )}
               <button
                 type="button"
                 onClick={handleToggleWidthPreset}
-                className="hidden md:inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg text-[var(--gw-text-muted)] hover:text-[var(--gw-text)] hover:bg-[var(--gw-accent-soft)] transition-colors cursor-pointer"
+                className="hidden md:inline-flex items-center justify-center min-w-[32px] min-h-[32px] rounded-lg text-[var(--gw-text-muted)] hover:text-[var(--gw-text)] hover:bg-[var(--gw-accent-soft)] transition-colors cursor-pointer"
                 title={isCompact ? `ขยายแผง (${STANDARD_WIDTH}px)` : `ย่อแผง (${COMPACT_WIDTH}px)`}
-                aria-label={
-                  isCompact
-                    ? `ปรับความกว้างเป็นมาตรฐาน ${STANDARD_WIDTH} พิกเซล`
-                    : `ปรับความกว้างเป็นกะทัดรัด ${COMPACT_WIDTH} พิกเซล`
-                }
+                aria-label="สลับความกว้างแผงตั้งค่า"
               >
                 {isCompact ? (
                   <Maximize2 className="w-3.5 h-3.5" />
@@ -276,26 +321,58 @@ export default function MindMapRightPanel({
 
           {selectedEdge ? (
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+              {/* Edge Label */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                  ข้อความกำกับบนเส้น (Label)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={edgeLabelDraft}
+                    onChange={(e) => setEdgeLabelDraft(e.target.value)}
+                    onBlur={() => handleApplyEdgeLabel(edgeLabelDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyEdgeLabel(edgeLabelDraft);
+                      }
+                    }}
+                    placeholder='เช่น "ประกอบด้วย", "ส่งผลให้"'
+                    className="gw-search flex-1 h-9 px-3 text-xs rounded-xl text-[var(--gw-text)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleApplyEdgeLabel(edgeLabelDraft)}
+                    className="gw-button-primary h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Edge Type */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
                   <GitBranch className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-                  รูปแบบเส้นโยง (Edge Style)
+                  รูปแบบเส้นโยง
                 </label>
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  {edgeShapeOptions.map((opt) => {
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                  {EDGE_SHAPE_OPTIONS.map((opt) => {
                     const active = currentEdgeType === opt.value;
                     return (
                       <button
                         key={opt.value}
                         type="button"
                         onClick={() => onUpdateEdge?.(selectedEdge.id, { type: opt.value })}
-                        className={`min-h-[52px] rounded-xl px-2 py-1.5 text-center transition-colors cursor-pointer flex flex-col items-center justify-center ${
+                        className={`min-h-[42px] rounded-xl px-2 py-1 text-center transition-colors cursor-pointer flex flex-col items-center justify-center ${
                           active
                             ? 'bg-[var(--gw-accent)] text-white shadow-xs'
                             : 'gw-button text-[var(--gw-text)] hover:bg-[var(--gw-accent-soft)]'
                         }`}
                       >
-                        <span className="text-xs font-bold">{opt.label}</span>
+                        <span className="text-xs font-bold leading-tight">{opt.label}</span>
                         <span
                           className={`text-[10px] ${
                             active ? 'text-white/80' : 'text-[var(--gw-text-muted)]'
@@ -309,44 +386,183 @@ export default function MindMapRightPanel({
                 </div>
               </div>
 
+              {/* Line Pattern + Animated */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--gw-text)]">
-                  ลักษณะเส้น (Line Pattern)
+                <label className="text-xs font-semibold text-[var(--gw-text)]">ลวดลายเส้น</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {EDGE_PATTERN_OPTIONS.map((opt) => {
+                    const active = currentEdgePattern === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          onUpdateEdge?.(selectedEdge.id, {
+                            style: {
+                              ...(selectedEdge.style || {}),
+                              strokeDasharray: opt.dasharray,
+                            },
+                          })
+                        }
+                        className={`min-h-[38px] rounded-xl text-[11px] font-semibold cursor-pointer ${
+                          active
+                            ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                            : 'gw-button text-[var(--gw-text)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateEdge?.(selectedEdge.id, { animated: !currentIsAnimated })
+                  }
+                  className={`w-full min-h-[38px] mt-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    currentIsAnimated
+                      ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                      : 'gw-button text-[var(--gw-text)]'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {currentIsAnimated ? 'เปิดเส้นวิ่งแอนิเมชันแล้ว' : 'เปิดเส้นวิ่งแอนิเมชัน'}
+                </button>
+              </div>
+
+              {/* Thickness */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)]">ความหนาเส้น</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {EDGE_THICKNESS_OPTIONS.map((opt) => {
+                    const active = Math.abs(currentEdgeWidth - opt.value) < 0.4;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          onUpdateEdge?.(selectedEdge.id, {
+                            style: {
+                              ...(selectedEdge.style || {}),
+                              strokeWidth: opt.value,
+                            },
+                          })
+                        }
+                        className={`min-h-[38px] rounded-xl text-[11px] font-semibold cursor-pointer ${
+                          active
+                            ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                            : 'gw-button text-[var(--gw-text)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Edge Color */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                  <Palette className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                  สีเส้นเชื่อม
                 </label>
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-5 gap-1.5 pt-0.5">
+                  {EDGE_COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() =>
+                        onUpdateEdge?.(selectedEdge.id, {
+                          style: { ...(selectedEdge.style || {}), stroke: c },
+                          ...(currentHasArrow
+                            ? { markerEnd: { type: MarkerType.ArrowClosed, color: c } }
+                            : {}),
+                        })
+                      }
+                      aria-label={`เลือกสีเส้น ${c}`}
+                      className={`h-8 rounded-lg flex items-center justify-center cursor-pointer transition-transform hover:scale-105 ${
+                        currentEdgeColor.toLowerCase() === c.toLowerCase()
+                          ? 'ring-2 ring-offset-1 ring-[var(--gw-accent)]'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: c }}
+                    >
+                      {currentEdgeColor.toLowerCase() === c.toLowerCase() && (
+                        <Check className="w-3.5 h-3.5 text-white" />
+                      )}
+                    </button>
+                  ))}
+                  <label
+                    className="h-8 rounded-lg border border-dashed border-[var(--gw-border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden text-xs font-bold text-[var(--gw-text-muted)]"
+                    title="เลือกสีเส้นเอง"
+                  >
+                    <input
+                      type="color"
+                      value={/^#[0-9a-f]{6}$/i.test(currentEdgeColor) ? currentEdgeColor : '#64748b'}
+                      onChange={(e) =>
+                        onUpdateEdge?.(selectedEdge.id, {
+                          style: { ...(selectedEdge.style || {}), stroke: e.target.value },
+                          ...(currentHasArrow
+                            ? {
+                                markerEnd: {
+                                  type: MarkerType.ArrowClosed,
+                                  color: e.target.value,
+                                },
+                              }
+                            : {}),
+                        })
+                      }
+                      className="opacity-0 absolute inset-0 cursor-pointer"
+                    />
+                    +
+                  </label>
+                </div>
+              </div>
+
+              {/* Arrow Marker */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                  <ArrowRight className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                  หัวลูกศรปลายเส้น
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
-                      onUpdateEdge?.(selectedEdge.id, {
-                        style: { ...(selectedEdge.style || {}), strokeDasharray: undefined },
-                      })
+                      onUpdateEdge?.(selectedEdge.id, { markerEnd: undefined })
                     }
-                    className={`min-h-[44px] rounded-xl text-xs font-semibold cursor-pointer ${
-                      !currentIsDashed
+                    className={`min-h-[38px] rounded-xl text-xs font-semibold cursor-pointer ${
+                      !currentHasArrow
                         ? 'bg-[var(--gw-accent)] text-white shadow-xs'
                         : 'gw-button text-[var(--gw-text)]'
                     }`}
                   >
-                    เส้นทึบ (Solid)
+                    ไม่มีลูกศร
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       onUpdateEdge?.(selectedEdge.id, {
-                        style: { ...(selectedEdge.style || {}), strokeDasharray: '6 5' },
+                        markerEnd: {
+                          type: MarkerType.ArrowClosed,
+                          color: currentEdgeColor,
+                        },
                       })
                     }
-                    className={`min-h-[44px] rounded-xl text-xs font-semibold cursor-pointer ${
-                      currentIsDashed
+                    className={`min-h-[38px] rounded-xl text-xs font-semibold cursor-pointer ${
+                      currentHasArrow
                         ? 'bg-[var(--gw-accent)] text-white shadow-xs'
                         : 'gw-button text-[var(--gw-text)]'
                     }`}
                   >
-                    เส้นประ (Dashed)
+                    ลูกศรปลายเส้น
                   </button>
                 </div>
               </div>
 
+              {/* Auto handle routing info */}
               <div
                 className="p-3 rounded-xl border gw-divider text-xs text-[var(--gw-text-muted)] space-y-2"
                 style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
@@ -357,26 +573,24 @@ export default function MindMapRightPanel({
                 </p>
                 <p className="text-[11px] leading-relaxed">
                   {currentIsManual
-                    ? 'ล็อกฝั่งด้วยตนเองแล้ว (ลากปลายเส้นไปเสียบด้านอื่นเพื่อเปลี่ยนได้)'
+                    ? 'ล็อกฝั่งด้วยตนเองแล้ว (ลากปลายเส้นไปเสียบด้านอื่นได้)'
                     : 'คำนวณฝั่งที่ใกล้ที่สุดอัตโนมัติเมื่อย้ายโหนด'}
                 </p>
-                {currentIsManual && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateEdge?.(selectedEdge.id, { resetHandles: true })}
-                    className="gw-button w-full py-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    กลับไปจัดฝั่งอัตโนมัติ
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onUpdateEdge?.(selectedEdge.id, { resetHandles: true })}
+                  className="gw-button w-full py-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  จัดฝั่งใกล้สุดอัตโนมัติ
+                </button>
               </div>
 
-              <div className="pt-2">
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={() => onDeleteEdge?.(selectedEdge.id)}
-                  className="w-full min-h-[44px] py-2.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/30 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  className="w-full min-h-[42px] py-2 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/30 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <Trash2 className="w-4 h-4" />
                   ลบเส้นโยง (Delete Edge)
@@ -389,23 +603,23 @@ export default function MindMapRightPanel({
                 <Sliders className="w-6 h-6 text-[var(--gw-text-muted)]" />
               </div>
               <p className="text-xs font-semibold text-[var(--gw-text)]">ยังไม่ได้เลือกโหนดหรือเส้นโยง</p>
-              <p className="text-[11px] mt-1 text-[var(--gw-text-muted)]">
-                คลิกเลือกโหนดเพื่อแก้ไขข้อความ/สี หรือคลิกเส้นโยงเพื่อเปลี่ยนรูปแบบเส้น
+              <p className="text-[11px] mt-1 text-[var(--gw-text-muted)] leading-relaxed">
+                คลิกโหนดเพื่อแต่งสไตล์ ดับเบิลคลิกเพื่อแก้ข้อความ หรือคลิกเส้นโยงเพื่อปรับแต่งเส้น
               </p>
             </div>
           ) : (
-            <form onSubmit={handleApply} className="flex-1 overflow-y-auto space-y-4 pr-1">
+            <form onSubmit={handleApplyNodeText} className="flex-1 overflow-y-auto space-y-4 pr-1">
               {/* Title Input */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
                   <Type className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-                  Node Title
+                  ชื่อหัวข้อโหนด
                 </label>
                 <input
                   type="text"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
-                  className="gw-search w-full min-h-[44px] px-3 py-2 text-xs rounded-xl text-[var(--gw-text)] font-medium focus:outline-none"
+                  className="gw-search w-full h-10 px-3 text-xs rounded-xl text-[var(--gw-text)] font-medium focus:outline-none"
                   placeholder="ชื่อโหนด..."
                   required
                 />
@@ -415,101 +629,258 @@ export default function MindMapRightPanel({
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
                   <AlignLeft className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-                  Description / คำอธิบาย
+                  คำอธิบาย
                 </label>
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  rows={3}
+                  rows={2}
                   className="gw-search w-full px-3 py-2 text-xs rounded-xl text-[var(--gw-text)] focus:outline-none resize-none"
-                  placeholder="เพิ่มคำอธิบายสรุปสำหรับโหนดนี้..."
+                  placeholder="เพิ่มคำอธิบายสรุป..."
                 />
+                <button
+                  type="submit"
+                  className="gw-button-primary w-full h-9 rounded-xl text-xs font-semibold shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {savedSuccess ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-white" />
+                      อัปเดตข้อความแล้ว!
+                    </>
+                  ) : (
+                    'บันทึกข้อความ'
+                  )}
+                </button>
               </div>
 
-              {/* Color Presets */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
-                  <Palette className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-                  Theme Color
-                </label>
-                <div className="grid grid-cols-4 gap-2 pt-1">
-                  {colorPresets.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setColor(c)}
-                      aria-label={`เลือกสี ${c}`}
-                      aria-pressed={color === c}
-                      className={`min-w-[36px] min-h-[36px] rounded-lg transition-transform flex items-center justify-center cursor-pointer ${
-                        color === c
-                          ? 'ring-2 ring-offset-2 ring-[var(--gw-accent)] scale-105'
-                          : 'hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: c }}
-                    >
-                      {color === c && <Check className="w-4 h-4 text-white" />}
-                    </button>
-                  ))}
+              <div className="border-t gw-divider pt-3 space-y-4">
+                {/* Shape Picker */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                    <Square className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                    รูปร่างกล่อง
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {NODE_SHAPE_OPTIONS.map((opt) => {
+                      const active = currentShape === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => onUpdateNode(selectedNode.id, { shape: opt.value })}
+                          className={`min-h-[38px] rounded-xl text-[11px] font-semibold cursor-pointer ${
+                            active
+                              ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                              : 'gw-button text-[var(--gw-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
 
-              {/* Font Size Selector Buttons */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-                  Font Size
-                </label>
-                <div className="grid grid-cols-5 gap-2 pt-1" role="group" aria-label="ขนาดตัวอักษร">
-                  {fontSizeOptions.map((opt) => {
-                    const isActive = fontSize === opt.value;
-                    return (
+                {/* Background Color (Live) */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                    สีพื้นหลัง
+                  </label>
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {NODE_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => onUpdateNode(selectedNode.id, { color: c })}
+                        aria-label={`เลือกสีพื้นหลัง ${c}`}
+                        className={`h-7 rounded-lg border border-slate-300/60 transition-transform flex items-center justify-center cursor-pointer hover:scale-105 ${
+                          currentColor.toLowerCase() === c.toLowerCase()
+                            ? 'ring-2 ring-offset-1 ring-[var(--gw-accent)]'
+                            : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                      >
+                        {currentColor.toLowerCase() === c.toLowerCase() && (
+                          <Check
+                            className="w-3.5 h-3.5"
+                            style={{
+                              color: c.toLowerCase() === '#ffffff' || c.toLowerCase() === '#fef3c7'
+                                ? '#0f172a'
+                                : '#ffffff',
+                            }}
+                          />
+                        )}
+                      </button>
+                    ))}
+                    <label
+                      className="h-7 rounded-lg border border-dashed border-[var(--gw-border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden text-xs font-bold text-[var(--gw-text-muted)]"
+                      title="เลือกสีพื้นหลังเอง"
+                    >
+                      <input
+                        type="color"
+                        value={/^#[0-9a-f]{6}$/i.test(currentColor) ? currentColor : '#ffffff'}
+                        onChange={(e) => onUpdateNode(selectedNode.id, { color: e.target.value })}
+                        className="opacity-0 absolute inset-0 cursor-pointer"
+                      />
+                      +
+                    </label>
+                  </div>
+                </div>
+
+                {/* Text Color (Live) */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--gw-text)]">สีตัวอักษร</label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {TEXT_COLOR_PRESETS.map((opt) => {
+                      const active = currentTextColor === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => onUpdateNode(selectedNode.id, { textColor: opt.value })}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                            active
+                              ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                              : 'gw-button text-[var(--gw-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                    <label
+                      className="w-7 h-7 rounded-lg border border-dashed border-[var(--gw-border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden text-xs font-bold text-[var(--gw-text-muted)]"
+                      title="เลือกสีตัวอักษรเอง"
+                    >
+                      <input
+                        type="color"
+                        value={
+                          /^#[0-9a-f]{6}$/i.test(currentTextColor)
+                            ? currentTextColor
+                            : '#0f172a'
+                        }
+                        onChange={(e) =>
+                          onUpdateNode(selectedNode.id, { textColor: e.target.value })
+                        }
+                        className="opacity-0 absolute inset-0 cursor-pointer"
+                      />
+                      +
+                    </label>
+                  </div>
+                </div>
+
+                {/* Border Style & Color (Live) */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--gw-text)]">เส้นขอบกล่อง</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {BORDER_STYLE_OPTIONS.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
-                        onClick={() => setFontSize(opt.value)}
-                        title={opt.title}
-                        aria-label={`ขนาดตัวอักษร ${opt.title}`}
-                        aria-pressed={isActive}
-                        className={`min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center transition-colors cursor-pointer ${
-                          isActive
+                        onClick={() =>
+                          onUpdateNode(selectedNode.id, { borderStyle: opt.value })
+                        }
+                        className={`min-h-[34px] rounded-xl text-[11px] font-semibold cursor-pointer ${
+                          currentBorderStyle === opt.value
                             ? 'bg-[var(--gw-accent)] text-white shadow-xs'
-                            : 'gw-button text-[var(--gw-text)] hover:bg-[var(--gw-accent-soft)]'
+                            : 'gw-button text-[var(--gw-text)]'
                         }`}
                       >
                         {opt.label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-8 gap-1 pt-1">
+                    {BORDER_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() =>
+                          onUpdateNode(selectedNode.id, {
+                            borderColor: c,
+                            borderStyle:
+                              currentBorderStyle === 'none' ? 'solid' : currentBorderStyle,
+                          })
+                        }
+                        className={`h-6 rounded-md border border-slate-300/60 cursor-pointer ${
+                          currentBorderColor.toLowerCase() === c.toLowerCase()
+                            ? 'ring-2 ring-offset-1 ring-[var(--gw-accent)]'
+                            : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                        aria-label={`เลือกสีขอบ ${c}`}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              {/* Parent Info */}
-              <div
-                className="p-3 rounded-xl border gw-divider text-xs text-[var(--gw-text-muted)]"
-                style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
-              >
-                <p className="font-semibold text-[var(--gw-text)]">Node ID: {selectedNode.id}</p>
-                <p className="text-[11px] mt-0.5">
-                  ประเภท: {String((selectedNode.data as Record<string, unknown>)?.level || '')}
-                </p>
-              </div>
+                {/* Font Size + Bold */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[var(--gw-text)] flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+                    ขนาดและน้ำหนักตัวอักษร
+                  </label>
+                  <div className="grid grid-cols-6 gap-1">
+                    {FONT_SIZE_OPTIONS.map((opt) => {
+                      const active = currentFontSize === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            onUpdateNode(selectedNode.id, { fontSize: opt.value })
+                          }
+                          className={`min-h-[36px] rounded-lg text-[11px] font-semibold cursor-pointer ${
+                            active
+                              ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                              : 'gw-button text-[var(--gw-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateNode(selectedNode.id, {
+                        fontWeight: currentFontWeight === 'bold' ? 'normal' : 'bold',
+                      })
+                    }
+                    className={`w-full min-h-[36px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      currentFontWeight === 'bold'
+                        ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                        : 'gw-button text-[var(--gw-text)]'
+                    }`}
+                  >
+                    <Bold className="w-3.5 h-3.5" />
+                    {currentFontWeight === 'bold' ? 'ตัวหนา (Bold เปิดอยู่)' : 'ตัวปกติ (Normal)'}
+                  </button>
+                </div>
 
-              {/* Apply Button */}
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  aria-label="บันทึกการเปลี่ยนแปลงโหนด"
-                  className="gw-button-primary w-full min-h-[44px] py-2.5 rounded-xl text-xs font-semibold shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  {savedSuccess ? (
-                    <>
-                      <Check className="w-4 h-4 text-white" />
-                      บันทึกการแก้ไขแล้ว!
-                    </>
-                  ) : (
-                    'Apply Changes'
+                {/* Quick Actions */}
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onDuplicateNode?.(selectedNode.id)}
+                    className="gw-button flex-1 min-h-[38px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    ทำสำเนา
+                  </button>
+                  {currentLevel !== 'root' && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteNode?.(selectedNode.id)}
+                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/30 flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      ลบ
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
             </form>
           )}

@@ -129,6 +129,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const [history, setHistory] = useState<HistoryState>({ past: [], future: [] });
   const historyRef = useRef<HistoryState>({ past: [], future: [] });
   const [historyVersion, setHistoryVersion] = useState(0);
+  const [panelTextVersion, setPanelTextVersion] = useState(0);
 
   // Panel toggles & resizable widths
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -450,9 +451,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     setSelectedEdgeId(null);
   }, []);
 
-  // Update Node Data from Right Panel
+  // Update Node Data from Right Panel or Floating Toolbar
   const handleUpdateNode = useCallback(
-    (nodeId: string, updatedData: Record<string, unknown>) => {
+    (nodeId: string, updatedData: Record<string, unknown>, syncPanelText = false) => {
       pushHistory(nodesRef.current, edgesRef.current);
       setNodes((nds) =>
         nds.map((node) => {
@@ -468,9 +469,57 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           return node;
         })
       );
+      if (syncPanelText) {
+        setPanelTextVersion((v) => v + 1);
+      }
       markDirty();
     },
     [pushHistory, setNodes, markDirty]
+  );
+
+  // Duplicate Node (Canva Ctrl+D / toolbar button)
+  const handleDuplicateNode = useCallback(
+    (nodeId: string) => {
+      if (isReadOnly) return;
+      const currentNodes = nodesRef.current;
+      const target = currentNodes.find((n) => n.id === nodeId);
+      if (!target) return;
+
+      pushHistory(currentNodes, edgesRef.current);
+
+      const newId = `node-dup-${Date.now()}`;
+      const clonedData = deepCloneValue((target.data ?? {}) as Record<string, unknown>);
+      delete clonedData.onAddChild;
+      delete clonedData.onUpdateNode;
+      delete clonedData.onDuplicateNode;
+      delete clonedData.onDeleteNode;
+      delete clonedData.readOnly;
+
+      const sourceLevel = clonedData.level === 'root' ? 'branch' : clonedData.level || 'subtopic';
+      const duplicatedNode: Node = {
+        id: newId,
+        type: target.type || 'custom',
+        selected: true,
+        position: {
+          x: Math.round((target.position.x + 36) / 12) * 12,
+          y: Math.round((target.position.y + 36) / 12) * 12,
+        },
+        ...(typeof target.width === 'number' ? { width: target.width } : {}),
+        ...(typeof target.height === 'number' ? { height: target.height } : {}),
+        ...(target.style ? { style: deepCloneValue(target.style) } : {}),
+        data: {
+          ...clonedData,
+          level: sourceLevel,
+          label: `${String(clonedData.label || 'โหนด')} (สำเนา)`,
+        },
+      };
+
+      setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), duplicatedNode]);
+      setSelectedNodeId(newId);
+      setSelectedEdgeId(null);
+      markDirty();
+    },
+    [isReadOnly, pushHistory, setNodes, markDirty]
   );
 
   // Update Edge properties from Right Panel
@@ -922,8 +971,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       if (filteredChanges.length === 0) return;
 
       const hasRemoval = filteredChanges.some((change) => change.type === 'remove');
+      const hasResizeFinish = filteredChanges.some(
+        (change) => change.type === 'dimensions' && change.resizing === false
+      );
       if (hasRemoval) {
         pushHistory(nodesRef.current, edgesRef.current);
+        markDirty();
+      } else if (hasResizeFinish) {
         markDirty();
       }
 
@@ -981,24 +1035,47 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       } else if (key === 's') {
         e.preventDefault();
         performSave();
+      } else if (key === 'd' && selectedNodeId) {
+        e.preventDefault();
+        handleDuplicateNode(selectedNodeId);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, performSave, selectedEdgeId, handleDeleteEdge, isReadOnly]);
+  }, [
+    handleUndo,
+    handleRedo,
+    performSave,
+    handleDuplicateNode,
+    selectedNodeId,
+    selectedEdgeId,
+    handleDeleteEdge,
+    isReadOnly,
+  ]);
 
-  // Attach onAddChild cleanly without polluting node state or Firestore
+  const handleInlineUpdateNode = useCallback(
+    (nodeId: string, updatedData: Record<string, unknown>) => {
+      handleUpdateNode(nodeId, updatedData, 'label' in updatedData || 'description' in updatedData);
+    },
+    [handleUpdateNode]
+  );
+
+  // Attach runtime callbacks cleanly without polluting node state or Firestore
   const nodesWithActions: Node[] = useMemo(
     () =>
       nodes.map((n) => ({
         ...n,
         data: {
           ...n.data,
+          readOnly: isReadOnly,
           onAddChild: isReadOnly ? undefined : handleAddChildFromNode,
+          onUpdateNode: isReadOnly ? undefined : handleInlineUpdateNode,
+          onDuplicateNode: isReadOnly ? undefined : handleDuplicateNode,
+          onDeleteNode: isReadOnly ? undefined : handleDeleteNode,
         },
       })),
-    [nodes, handleAddChildFromNode, isReadOnly]
+    [nodes, isReadOnly, handleAddChildFromNode, handleInlineUpdateNode, handleDuplicateNode, handleDeleteNode]
   );
 
   // Highlight selected edge visually
@@ -1145,6 +1222,9 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               instance.fitView({ padding: 0.2 });
             }}
             fitView
+            snapToGrid
+            snapGrid={[12, 12]}
+            multiSelectionKeyCode="Shift"
             panOnDrag
             zoomOnPinch
             panOnScroll
@@ -1221,10 +1301,12 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         {!isReadOnly && (
           <div className="hidden md:block h-full">
             <MindMapRightPanel
-              key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}`}
+              key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
               selectedNode={selectedNode}
               selectedEdge={selectedEdge}
               onUpdateNode={handleUpdateNode}
+              onDuplicateNode={handleDuplicateNode}
+              onDeleteNode={handleDeleteNode}
               onUpdateEdge={handleUpdateEdge}
               onDeleteEdge={handleDeleteEdge}
               isCollapsed={rightCollapsed}
@@ -1268,10 +1350,12 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
                 />
               ) : (
                 <MindMapRightPanel
-                  key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}`}
+                  key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}-${panelTextVersion}`}
                   selectedNode={selectedNode}
                   selectedEdge={selectedEdge}
                   onUpdateNode={handleUpdateNode}
+                  onDuplicateNode={handleDuplicateNode}
+                  onDeleteNode={handleDeleteNode}
                   onUpdateEdge={handleUpdateEdge}
                   onDeleteEdge={handleDeleteEdge}
                   isCollapsed={false}

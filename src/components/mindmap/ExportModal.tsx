@@ -81,7 +81,9 @@ export default function ExportModal({
         return (
           !el.classList.contains('react-flow__controls') &&
           !el.classList.contains('react-flow__minimap') &&
-          !el.classList.contains('react-flow__panel')
+          !el.classList.contains('react-flow__panel') &&
+          !el.classList.contains('react-flow__node-toolbar') &&
+          !el.classList.contains('react-flow__resize-control')
         );
       },
     });
@@ -100,10 +102,17 @@ export default function ExportModal({
               ? { ...(n.data as Record<string, unknown>) }
               : {};
           delete data.onAddChild;
+          delete data.onUpdateNode;
+          delete data.onDuplicateNode;
+          delete data.onDeleteNode;
+          delete data.readOnly;
           return {
             id: n.id,
             type: n.type || 'custom',
             position: n.position,
+            ...(typeof n.width === 'number' ? { width: n.width } : {}),
+            ...(typeof n.height === 'number' ? { height: n.height } : {}),
+            ...(n.style ? { style: n.style } : {}),
             data,
           };
         });

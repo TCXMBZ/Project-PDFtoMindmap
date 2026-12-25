@@ -704,10 +704,17 @@ export async function updateMindMap(
           ? { ...(node.data as Record<string, unknown>) }
           : {};
       delete nodeData.onAddChild;
+      delete nodeData.onUpdateNode;
+      delete nodeData.onDuplicateNode;
+      delete nodeData.onDeleteNode;
+      delete nodeData.readOnly;
       return sanitizeForFirestore({
         id: node.id,
         type: node.type || 'custom',
         position: node.position,
+        ...(typeof node.width === 'number' ? { width: node.width } : {}),
+        ...(typeof node.height === 'number' ? { height: node.height } : {}),
+        ...(node.style ? { style: node.style } : {}),
         data: nodeData,
       });
     });
@@ -727,6 +734,10 @@ export async function updateMindMap(
         animated: Boolean(edge.animated),
         zIndex: 0,
         style: edge.style ?? undefined,
+        markerEnd: edge.markerEnd ?? undefined,
+        label: edge.label ?? undefined,
+        labelStyle: edge.labelStyle ?? undefined,
+        labelBgStyle: edge.labelBgStyle ?? undefined,
         data: edge.data ?? undefined,
       })
     );

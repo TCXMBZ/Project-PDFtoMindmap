@@ -1,7 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 
 export type HandleSide = 'left' | 'right' | 'top' | 'bottom';
-export type EdgeShapeType = 'default' | 'smoothstep' | 'straight';
+export type { EdgeShapeType } from './mindmapStyles';
 
 const DEFAULT_NODE_WIDTH = 220;
 const DEFAULT_NODE_HEIGHT = 76;
@@ -128,13 +128,33 @@ export function normalizeEdges(nodes: Node[], edges: Edge[]): Edge[] {
 
     return {
       ...edge,
-      type: edge.type || 'default',
+      type:
+        edge.type === 'smoothstep' ||
+        edge.type === 'straight' ||
+        edge.type === 'step'
+          ? edge.type
+          : 'default',
       zIndex: 0,
       style: {
         ...(edge.style || {}),
         stroke,
         strokeWidth: edge.style?.strokeWidth ?? 1.75,
       },
+      labelStyle: edge.label
+        ? {
+            fill: '#0f172a',
+            fontWeight: 600,
+            fontSize: 11,
+            ...(edge.labelStyle || {}),
+          }
+        : edge.labelStyle,
+      labelBgStyle: edge.label
+        ? {
+            fill: '#ffffff',
+            fillOpacity: 0.94,
+            ...(edge.labelBgStyle || {}),
+          }
+        : edge.labelBgStyle,
     };
   });
   return routeEdgesToNearestHandles(nodes, base);
