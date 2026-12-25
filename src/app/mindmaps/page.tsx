@@ -74,7 +74,10 @@ export default function MindMapsListPage() {
     setIsCreating(true);
     setErrorMsg('');
     try {
-      const newId = await createBlankMindMap(user.uid, 'แผนผังความคิดใหม่');
+      const newId = await createBlankMindMap(user.uid, 'แผนผังความคิดใหม่', {
+        displayName: user.displayName || undefined,
+        email: user.email || undefined,
+      });
       router.push(`/mindmaps/${newId}`);
     } catch (err) {
       console.error('[MindMapsListPage] Failed to create blank mind map:', err);

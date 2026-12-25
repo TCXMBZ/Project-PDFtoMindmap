@@ -31,12 +31,21 @@ export const COLLECTIONS = {
   STUDY_SESSIONS: 'studySessions',
 } as const;
 
+export interface UserPreferences {
+  aiLanguage: 'th' | 'en';
+  autoSaveCanvas: boolean;
+  emailNotif: boolean;
+}
+
 export interface FirestoreUserRecord {
   uid: string;
   displayName: string;
   email: string;
   photoURL: string | null;
   provider: string;
+  institution?: string;
+  bio?: string;
+  preferences?: UserPreferences;
   createdAt?: Timestamp | FieldValue;
   updatedAt?: Timestamp | FieldValue;
 }
@@ -60,6 +69,9 @@ export interface FirestoreDocumentRecord {
   updatedAt?: Timestamp | FieldValue;
 }
 
+export type ShareAccessLevel = 'view' | 'edit';
+export type MindMapAccessRole = 'owner' | 'editor' | 'viewer';
+
 export interface FirestoreMindMapRecord {
   id?: string;
   userId: string;
@@ -71,8 +83,42 @@ export interface FirestoreMindMapRecord {
   nodeCount: number;
   coverColor?: string;
   previewNodes?: string[];
+  isPublic?: boolean;
+  shareAccess?: ShareAccessLevel;
+  sharedWithEmails?: string[];
+  ownerName?: string;
+  ownerEmail?: string;
   createdAt?: Timestamp | FieldValue;
   updatedAt?: Timestamp | FieldValue;
+}
+
+export interface MindMapSharingConfig {
+  isPublic: boolean;
+  shareAccess: ShareAccessLevel;
+  sharedWithEmails: string[];
+  ownerName?: string;
+  ownerEmail?: string;
+}
+
+export interface LoadedMindMapData {
+  id: string;
+  title: string;
+  documentId?: string;
+  nodes: Node[];
+  edges: Edge[];
+  accessRole: MindMapAccessRole;
+  isPublic: boolean;
+  shareAccess: ShareAccessLevel;
+  sharedWithEmails: string[];
+  ownerName: string;
+  ownerEmail: string;
+}
+
+export interface SharedMindMapItem extends MindMapItem {
+  ownerName: string;
+  ownerEmail: string;
+  shareAccess: ShareAccessLevel;
+  isPublic: boolean;
 }
 
 export interface FirestoreChatHistoryRecord {
@@ -309,6 +355,9 @@ export async function createDocumentAndMindMap(
     nodeCount: cleanNodes.length,
     coverColor: '#0f766e',
     previewNodes,
+    isPublic: false,
+    shareAccess: 'view',
+    sharedWithEmails: [],
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -380,27 +429,203 @@ export async function getUserMindMaps(uid: string): Promise<MindMapItem[]> {
   return rows.map((r) => r.item);
 }
 
+export async function getUserProfile(uid: string): Promise<FirestoreUserRecord | null> {
+  if (!db || !uid) return null;
+  const snap = await getDoc(doc(db, COLLECTIONS.USERS, uid));
+  if (!snap.exists()) return null;
+  const data = snap.data() as Record<string, unknown>;
+  const prefs =
+    data.preferences && typeof data.preferences === 'object'
+      ? (data.preferences as Record<string, unknown>)
+      : null;
+
+  return {
+    uid: typeof data.uid === 'string' ? data.uid : uid,
+    displayName: typeof data.displayName === 'string' ? data.displayName : '',
+    email: typeof data.email === 'string' ? data.email : '',
+    photoURL: typeof data.photoURL === 'string' ? data.photoURL : null,
+    provider: typeof data.provider === 'string' ? data.provider : 'password',
+    institution: typeof data.institution === 'string' ? data.institution : '',
+    bio: typeof data.bio === 'string' ? data.bio : '',
+    preferences: {
+      aiLanguage: prefs?.aiLanguage === 'en' ? 'en' : 'th',
+      autoSaveCanvas:
+        typeof prefs?.autoSaveCanvas === 'boolean' ? prefs.autoSaveCanvas : true,
+      emailNotif: typeof prefs?.emailNotif === 'boolean' ? prefs.emailNotif : true,
+    },
+  };
+}
+
+export interface UpdateUserProfileInput {
+  displayName?: string;
+  photoURL?: string | null;
+  institution?: string;
+  bio?: string;
+  preferences?: Partial<UserPreferences>;
+}
+
+export async function updateUserProfile(
+  uid: string,
+  data: UpdateUserProfileInput
+): Promise<void> {
+  if (!db) {
+    throw new Error('ระบบฐานข้อมูล Firestore ยังไม่ได้เชื่อมต่อ');
+  }
+  if (!uid) {
+    throw new Error('ไม่พบรหัสผู้ใช้งาน');
+  }
+
+  const payload: Record<string, unknown> = {
+    uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof data.displayName === 'string') {
+    payload.displayName = data.displayName.trim();
+  }
+  if (data.photoURL !== undefined) {
+    payload.photoURL = data.photoURL;
+  }
+  if (typeof data.institution === 'string') {
+    payload.institution = data.institution.trim();
+  }
+  if (typeof data.bio === 'string') {
+    payload.bio = data.bio.trim();
+  }
+  if (data.preferences) {
+    payload.preferences = sanitizeForFirestore(data.preferences);
+  }
+
+  await setDoc(doc(db, COLLECTIONS.USERS, uid), payload, { merge: true });
+}
+
 export async function getMindMapById(
   mindmapId: string,
-  uid: string
-): Promise<{ id: string; title: string; documentId?: string; nodes: Node[]; edges: Edge[] } | null> {
+  uid: string,
+  userEmail?: string | null
+): Promise<LoadedMindMapData | null> {
   if (!db || !mindmapId || !uid) return null;
   const snap = await getDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId));
   if (!snap.exists()) return null;
   const data = snap.data() as Record<string, unknown>;
-  if (data.userId !== uid) return null;
+
+  const normalizedEmail = (userEmail || '').trim().toLowerCase();
+  const sharedWithEmails = Array.isArray(data.sharedWithEmails)
+    ? data.sharedWithEmails
+        .map((e) => String(e).trim().toLowerCase())
+        .filter(Boolean)
+    : [];
+  const isPublic = data.isPublic === true;
+  const shareAccess: ShareAccessLevel = data.shareAccess === 'edit' ? 'edit' : 'view';
+
+  const isOwner = data.userId === uid;
+  const isSharedEmail = Boolean(normalizedEmail && sharedWithEmails.includes(normalizedEmail));
+
+  if (!isOwner && !isSharedEmail && !isPublic) {
+    return null;
+  }
+
+  const accessRole: MindMapAccessRole = isOwner
+    ? 'owner'
+    : shareAccess === 'edit'
+      ? 'editor'
+      : 'viewer';
+
   return {
     id: snap.id,
     title: typeof data.title === 'string' ? data.title : 'Untitled Mind Map',
     documentId: typeof data.documentId === 'string' ? data.documentId : undefined,
     nodes: Array.isArray(data.nodes) ? (data.nodes as Node[]) : [],
     edges: Array.isArray(data.edges) ? (data.edges as Edge[]) : [],
+    accessRole,
+    isPublic,
+    shareAccess,
+    sharedWithEmails,
+    ownerName: typeof data.ownerName === 'string' ? data.ownerName : '',
+    ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : '',
   };
+}
+
+export async function updateMindMapSharing(
+  mindmapId: string,
+  uid: string,
+  config: MindMapSharingConfig
+): Promise<void> {
+  if (!db) {
+    throw new Error('ระบบฐานข้อมูล Firestore ยังไม่ได้เชื่อมต่อ');
+  }
+  if (!mindmapId || !uid) {
+    throw new Error('ไม่พบข้อมูลแผนผังหรือผู้ใช้งาน');
+  }
+
+  const cleanEmails = Array.from(
+    new Set(
+      config.sharedWithEmails
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+
+  const payload = sanitizeForFirestore({
+    isPublic: Boolean(config.isPublic),
+    shareAccess: config.shareAccess === 'edit' ? 'edit' : 'view',
+    sharedWithEmails: cleanEmails,
+    ownerName: config.ownerName?.trim() || undefined,
+    ownerEmail: config.ownerEmail?.trim().toLowerCase() || undefined,
+    updatedAt: serverTimestamp(),
+  });
+
+  await updateDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId), payload);
+}
+
+export async function getSharedMindMapsForUser(
+  userEmail: string
+): Promise<SharedMindMapItem[]> {
+  if (!db || !userEmail) return [];
+  const normalizedEmail = userEmail.trim().toLowerCase();
+  if (!normalizedEmail) return [];
+
+  const q = query(
+    collection(db, COLLECTIONS.MINDMAPS),
+    where('sharedWithEmails', 'array-contains', normalizedEmail)
+  );
+  const snapshot = await getDocs(q);
+  const rows = snapshot.docs.map((d) => {
+    const data = d.data() as Record<string, unknown>;
+    const rawNodes = Array.isArray(data.nodes) ? (data.nodes as Node[]) : [];
+    const previewNodes = Array.isArray(data.previewNodes)
+      ? (data.previewNodes as string[])
+      : rawNodes
+          .slice(0, 4)
+          .map((n) => String((n.data as { label?: string })?.label || ''))
+          .filter(Boolean);
+
+    return {
+      item: {
+        id: d.id,
+        title: typeof data.title === 'string' ? data.title : 'Untitled Mind Map',
+        documentId: typeof data.documentId === 'string' ? data.documentId : '',
+        documentName: typeof data.documentName === 'string' ? data.documentName : '',
+        nodeCount: typeof data.nodeCount === 'number' ? data.nodeCount : rawNodes.length,
+        lastModified: formatTimestampThai(data.updatedAt ?? data.createdAt),
+        coverColor: typeof data.coverColor === 'string' ? data.coverColor : '#0f766e',
+        previewNodes,
+        ownerName: typeof data.ownerName === 'string' ? data.ownerName : '',
+        ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : '',
+        shareAccess: (data.shareAccess === 'edit' ? 'edit' : 'view') as ShareAccessLevel,
+        isPublic: data.isPublic === true,
+      } satisfies SharedMindMapItem,
+      ts: getTimestampMillis(data.updatedAt ?? data.createdAt),
+    };
+  });
+  rows.sort((a, b) => b.ts - a.ts);
+  return rows.map((r) => r.item);
 }
 
 export async function createBlankMindMap(
   uid: string,
-  title = 'แผนผังความคิดใหม่'
+  title = 'แผนผังความคิดใหม่',
+  ownerInfo?: { displayName?: string; email?: string }
 ): Promise<string> {
   if (!db) {
     throw new Error('ระบบฐานข้อมูล Firestore ยังไม่ได้เชื่อมต่อ');
@@ -420,7 +645,7 @@ export async function createBlankMindMap(
     },
   };
 
-  const payload: FirestoreMindMapRecord = {
+  const payload: FirestoreMindMapRecord = sanitizeForFirestore({
     userId: uid,
     documentName: 'สร้างเองบนแคนวาส',
     title: safeTitle,
@@ -429,9 +654,14 @@ export async function createBlankMindMap(
     nodeCount: 1,
     coverColor: '#0f766e',
     previewNodes: [safeTitle],
+    isPublic: false,
+    shareAccess: 'view',
+    sharedWithEmails: [],
+    ownerName: ownerInfo?.displayName?.trim() || undefined,
+    ownerEmail: ownerInfo?.email?.trim().toLowerCase() || undefined,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  };
+  });
 
   const mindmapRef = await addDoc(collection(db, COLLECTIONS.MINDMAPS), payload);
   return mindmapRef.id;

@@ -10,7 +10,7 @@ import {
   FileText,
   GitFork,
   Sparkles,
-  GraduationCap,
+  Users,
   ArrowRight,
   HardDrive,
   Layers,
@@ -27,6 +27,7 @@ import {
   createBlankMindMap,
   getUserDocuments,
   getUserMindMaps,
+  getSharedMindMapsForUser,
   deleteUserDocument,
 } from '@/lib/firestore';
 import type { DocumentItem, MindMapItem } from '@/types';
@@ -36,6 +37,7 @@ export default function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [mindmaps, setMindmaps] = useState<MindMapItem[]>([]);
+  const [sharedCount, setSharedCount] = useState(0);
   const [isCreatingMap, setIsCreatingMap] = useState(false);
 
   const displayName =
@@ -55,13 +57,15 @@ export default function DashboardPage() {
         return;
       }
       try {
-        const [docs, maps] = await Promise.all([
+        const [docs, maps, shared] = await Promise.all([
           getUserDocuments(user.uid),
           getUserMindMaps(user.uid),
+          user.email ? getSharedMindMapsForUser(user.email).catch(() => []) : Promise.resolve([]),
         ]);
         if (active) {
           setDocuments(docs);
           setMindmaps(maps);
+          setSharedCount(shared.length);
         }
       } catch (err) {
         console.error('[DashboardPage] Failed to load Firestore data:', err);
@@ -98,7 +102,10 @@ export default function DashboardPage() {
     }
     setIsCreatingMap(true);
     try {
-      const newId = await createBlankMindMap(user.uid, 'แผนผังความคิดใหม่');
+      const newId = await createBlankMindMap(user.uid, 'แผนผังความคิดใหม่', {
+        displayName: user.displayName || undefined,
+        email: user.email || undefined,
+      });
       router.push(`/mindmaps/${newId}`);
     } catch (err) {
       console.error('[DashboardPage] Failed to create mind map:', err);
@@ -284,10 +291,10 @@ export default function DashboardPage() {
             iconColor="text-amber-500"
           />
           <StatCard
-            title="Study Activities"
-            value="15 เซสชัน"
-            change="+4 แบบทดสอบ"
-            icon={GraduationCap}
+            title="Shared Mind Maps"
+            value={`${sharedCount} แผนผัง`}
+            change="ที่แชร์ให้คุณ"
+            icon={Users}
             iconBg="bg-emerald-500/12"
             iconColor="text-emerald-500"
           />

@@ -8,7 +8,6 @@ import {
   FolderOpen,
   GitFork,
   MessageSquareText,
-  GraduationCap,
   Users,
   Settings,
   HelpCircle,
@@ -27,7 +26,6 @@ export const WORKSPACE_NAV_ITEMS: NavItem[] = [
   { label: 'Documents', shortLabel: 'Docs', href: '/documents', icon: FolderOpen },
   { label: 'Mind Maps', shortLabel: 'Maps', href: '/mindmaps', icon: GitFork },
   { label: 'AI Chat', shortLabel: 'Chat', href: '/chat', icon: MessageSquareText },
-  { label: 'Study Center', shortLabel: 'Study', href: '/study', icon: GraduationCap },
   { label: 'Shared with me', shortLabel: 'Shared', href: '/shared', icon: Users },
   { label: 'Settings', shortLabel: 'Settings', href: '/settings', icon: Settings },
 ];

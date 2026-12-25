@@ -31,7 +31,13 @@ import ShareModal from '@/components/mindmap/ShareModal';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { initialMindMapData } from '@/data/mockMindMaps';
 import { useAuth } from '@/hooks/useAuth';
-import { getMindMapById, updateMindMap } from '@/lib/firestore';
+import {
+  getMindMapById,
+  getUserProfile,
+  updateMindMap,
+  type MindMapAccessRole,
+  type ShareAccessLevel,
+} from '@/lib/firestore';
 import {
   getNearestHandles,
   normalizeEdges,
@@ -101,6 +107,15 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const [notFound, setNotFound] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
 
+  // Sharing & access state
+  const [accessRole, setAccessRole] = useState<MindMapAccessRole>('owner');
+  const [isPublic, setIsPublic] = useState(false);
+  const [shareAccess, setShareAccess] = useState<ShareAccessLevel>('view');
+  const [sharedWithEmails, setSharedWithEmails] = useState<string[]>([]);
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
+  const isReadOnly = accessRole === 'viewer';
+  const canManageSharing = accessRole === 'owner';
+
   // Track whether initial load from Firestore is finished so we don't auto-save empty state
   const isHydratedRef = useRef(isMockId);
   const isDirtyRef = useRef(false);
@@ -161,7 +176,14 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     setNotFound(false);
     isHydratedRef.current = false;
 
-    getMindMapById(id, user.uid)
+    getUserProfile(user.uid)
+      .then((profile) => {
+        if (!active || !profile?.preferences) return;
+        setAutoSaveEnabled(profile.preferences.autoSaveCanvas);
+      })
+      .catch(() => {});
+
+    getMindMapById(id, user.uid, user.email)
       .then((remote) => {
         if (!active) return;
         if (!remote) {
@@ -175,7 +197,11 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         setTitle(remote.title);
         setNodes(loadedNodes);
         setEdges(loadedEdges);
-        setSelectedNodeId(loadedNodes[0]?.id ?? null);
+        setAccessRole(remote.accessRole);
+        setIsPublic(remote.isPublic);
+        setShareAccess(remote.shareAccess);
+        setSharedWithEmails(remote.sharedWithEmails);
+        setSelectedNodeId(remote.accessRole === 'viewer' ? null : loadedNodes[0]?.id ?? null);
         setSelectedEdgeId(null);
         setSaveStatus('saved');
         isDirtyRef.current = false;
@@ -200,7 +226,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
 
   // Save helper
   const performSave = useCallback(async () => {
-    if (isMockId || !user || !isHydratedRef.current) {
+    if (isMockId || !user || !isHydratedRef.current || isReadOnly) {
       setSaveStatus('saved');
       isDirtyRef.current = false;
       return;
@@ -226,22 +252,22 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       console.error('[MindMapEditor] Failed to save mind map:', err);
       setSaveStatus('error');
     }
-  }, [id, isMockId, user]);
+  }, [id, isMockId, user, isReadOnly]);
 
-  // Schedule debounced Auto-save (~1.5s)
+  // Schedule debounced Auto-save (~1.5s) honoring user's preference
   const markDirty = useCallback(() => {
-    if (!isHydratedRef.current) return;
+    if (!isHydratedRef.current || isReadOnly) return;
     isDirtyRef.current = true;
     setSaveStatus('dirty');
 
-    if (isMockId || !user) return;
+    if (isMockId || !user || !autoSaveEnabled) return;
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
     }
     autoSaveTimerRef.current = setTimeout(() => {
       performSave();
     }, AUTO_SAVE_DELAY_MS);
-  }, [isMockId, user, performSave]);
+  }, [isMockId, user, isReadOnly, autoSaveEnabled, performSave]);
 
   useEffect(() => {
     return () => {
@@ -909,12 +935,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         return;
       }
 
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId && !isReadOnly) {
         e.preventDefault();
         handleDeleteEdge(selectedEdgeId);
         return;
       }
 
+      if (isReadOnly) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
 
@@ -933,7 +960,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, performSave, selectedEdgeId, handleDeleteEdge]);
+  }, [handleUndo, handleRedo, performSave, selectedEdgeId, handleDeleteEdge, isReadOnly]);
 
   // Attach onAddChild cleanly without polluting node state or Firestore
   const nodesWithActions: Node[] = useMemo(
@@ -1019,8 +1046,8 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           onFitView={handleFitView}
           onUndo={handleUndo}
           onRedo={handleRedo}
-          canUndo={history.past.length > 0}
-          canRedo={history.future.length > 0}
+          canUndo={!isReadOnly && history.past.length > 0}
+          canRedo={!isReadOnly && history.future.length > 0}
           onSave={performSave}
           saveStatus={saveStatus}
           onOpenExport={() => setExportOpen(true)}
@@ -1028,36 +1055,40 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           onAiGenerate={handleAiGenerate}
           isAiGenerating={isAiGenerating}
           onAutoLayout={handleAutoLayout}
+          readOnly={isReadOnly}
+          canShare={canManageSharing}
         />
       </div>
 
       {/* Main Canvas Workspace with Floating Left & Right Glass Panels */}
       <div className="flex-1 flex gap-3 p-2.5 sm:p-3 relative overflow-hidden">
         {/* Left Panel (Desktop) */}
-        <div className="hidden md:block h-full">
-          <MindMapLeftPanel
-            nodes={nodes}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={(nodeId) => {
-              setSelectedNodeId(nodeId);
-              setSelectedEdgeId(null);
-              const targetNode = nodes.find((n) => n.id === nodeId);
-              if (targetNode) {
-                reactFlowInstance.current?.setCenter(
-                  targetNode.position.x + 80,
-                  targetNode.position.y + 40,
-                  { zoom: 1.1, duration: 600 }
-                );
-              }
-            }}
-            onAddNode={handleAddNode}
-            onDeleteNode={handleDeleteNode}
-            isCollapsed={leftCollapsed}
-            onToggleCollapse={() => setLeftCollapsed(!leftCollapsed)}
-            width={leftWidth}
-            onWidthChange={handleLeftWidthChange}
-          />
-        </div>
+        {!isReadOnly && (
+          <div className="hidden md:block h-full">
+            <MindMapLeftPanel
+              nodes={nodes}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={(nodeId) => {
+                setSelectedNodeId(nodeId);
+                setSelectedEdgeId(null);
+                const targetNode = nodes.find((n) => n.id === nodeId);
+                if (targetNode) {
+                  reactFlowInstance.current?.setCenter(
+                    targetNode.position.x + 80,
+                    targetNode.position.y + 40,
+                    { zoom: 1.1, duration: 600 }
+                  );
+                }
+              }}
+              onAddNode={handleAddNode}
+              onDeleteNode={handleDeleteNode}
+              isCollapsed={leftCollapsed}
+              onToggleCollapse={() => setLeftCollapsed(!leftCollapsed)}
+              width={leftWidth}
+              onWidthChange={handleLeftWidthChange}
+            />
+          </div>
+        )}
 
         {/* Center: React Flow Canvas */}
         <div
@@ -1067,17 +1098,20 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           <ReactFlow
             nodes={nodesWithActions}
             edges={styledEdges}
-            onNodesChange={handleNodesChange}
-            onEdgesChange={handleEdgesChange}
-            onConnect={onConnect}
-            onReconnect={onReconnect}
-            edgesReconnectable
+            onNodesChange={isReadOnly ? undefined : handleNodesChange}
+            onEdgesChange={isReadOnly ? undefined : handleEdgesChange}
+            onConnect={isReadOnly ? undefined : onConnect}
+            onReconnect={isReadOnly ? undefined : onReconnect}
+            edgesReconnectable={!isReadOnly}
+            nodesDraggable={!isReadOnly}
+            nodesConnectable={!isReadOnly}
+            elementsSelectable={!isReadOnly}
             connectionMode={ConnectionMode.Loose}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDrag={onNodeDrag}
-            onNodeDragStop={onNodeDragStop}
-            onNodeClick={onNodeClick}
-            onEdgeClick={onEdgeClick}
+            onNodeDragStart={isReadOnly ? undefined : onNodeDragStart}
+            onNodeDrag={isReadOnly ? undefined : onNodeDrag}
+            onNodeDragStop={isReadOnly ? undefined : onNodeDragStop}
+            onNodeClick={isReadOnly ? undefined : onNodeClick}
+            onEdgeClick={isReadOnly ? undefined : onEdgeClick}
             onPaneClick={onPaneClick}
             nodeTypes={nodeTypes}
             onInit={(instance) => {
@@ -1122,51 +1156,61 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           </ReactFlow>
 
           {/* Mobile Drawer Toggles (shown on < md) */}
-          <div className="md:hidden absolute bottom-3 right-3 z-20 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMobilePanel((p) => (p === 'left' ? 'none' : 'left'))}
-              className="gw-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-[var(--gw-text)] cursor-pointer"
-            >
-              โหนด ({nodes.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobilePanel((p) => (p === 'right' ? 'none' : 'right'))}
-              className="gw-button-primary min-h-[44px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
-            >
-              {selectedEdge ? 'เส้นโยง' : 'คุณสมบัติ'}
-            </button>
-          </div>
+          {!isReadOnly && (
+            <div className="md:hidden absolute bottom-3 right-3 z-20 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMobilePanel((p) => (p === 'left' ? 'none' : 'left'))}
+                className="gw-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-[var(--gw-text)] cursor-pointer"
+              >
+                โหนด ({nodes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobilePanel((p) => (p === 'right' ? 'none' : 'right'))}
+                className="gw-button-primary min-h-[44px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                {selectedEdge ? 'เส้นโยง' : 'คุณสมบัติ'}
+              </button>
+            </div>
+          )}
 
           {/* Quick status badge on canvas */}
           <div className="gw-glass hidden sm:flex absolute bottom-4 left-14 z-10 px-3 py-1.5 rounded-xl text-[11px] text-[var(--gw-text-muted)] items-center gap-2 pointer-events-none">
             <span className="w-2 h-2 rounded-full bg-[var(--gw-positive)]" />
             <span>
-              {isMockId ? 'Demo Canvas' : 'Firestore Sync'} • {nodes.length} โหนด • {edges.length}{' '}
-              เส้นเชื่อม
+              {isMockId
+                ? 'Demo Canvas'
+                : isReadOnly
+                  ? 'Read-only View'
+                  : accessRole === 'editor'
+                    ? 'Shared Editor'
+                    : 'Firestore Sync'}{' '}
+              • {nodes.length} โหนด • {edges.length} เส้นเชื่อม
             </span>
           </div>
         </div>
 
         {/* Right Panel (Desktop) */}
-        <div className="hidden md:block h-full">
-          <MindMapRightPanel
-            key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}`}
-            selectedNode={selectedNode}
-            selectedEdge={selectedEdge}
-            onUpdateNode={handleUpdateNode}
-            onUpdateEdge={handleUpdateEdge}
-            onDeleteEdge={handleDeleteEdge}
-            isCollapsed={rightCollapsed}
-            onToggleCollapse={() => setRightCollapsed(!rightCollapsed)}
-            width={rightWidth}
-            onWidthChange={handleRightWidthChange}
-          />
-        </div>
+        {!isReadOnly && (
+          <div className="hidden md:block h-full">
+            <MindMapRightPanel
+              key={`${selectedEdge?.id ?? selectedNode?.id ?? 'none'}-${historyVersion}`}
+              selectedNode={selectedNode}
+              selectedEdge={selectedEdge}
+              onUpdateNode={handleUpdateNode}
+              onUpdateEdge={handleUpdateEdge}
+              onDeleteEdge={handleDeleteEdge}
+              isCollapsed={rightCollapsed}
+              onToggleCollapse={() => setRightCollapsed(!rightCollapsed)}
+              width={rightWidth}
+              onWidthChange={handleRightWidthChange}
+            />
+          </div>
+        )}
 
         {/* Mobile Overlay Drawers for Left/Right Panels */}
-        {mobilePanel !== 'none' && (
+        {!isReadOnly && mobilePanel !== 'none' && (
           <div
             className="md:hidden fixed inset-0 z-40 bg-black/45 backdrop-blur-xs flex justify-center items-end p-2.5"
             onClick={(e) => {
@@ -1225,7 +1269,18 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       <ShareModal
         isOpen={shareOpen}
         onClose={() => setShareOpen(false)}
+        mindMapId={id}
         mindMapTitle={title}
+        isPublic={isPublic}
+        shareAccess={shareAccess}
+        sharedWithEmails={sharedWithEmails}
+        canManageSharing={canManageSharing}
+        isDemo={isMockId}
+        onSharingChange={(next) => {
+          setIsPublic(next.isPublic);
+          setShareAccess(next.shareAccess);
+          setSharedWithEmails(next.sharedWithEmails);
+        }}
       />
       <ConfirmModal
         isOpen={rootDeleteAlertOpen}

@@ -8,7 +8,7 @@ import {
   Sparkles,
   GitFork,
   FileText,
-  GraduationCap,
+  MessageSquareText,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -120,7 +120,7 @@ export default function LoginPage() {
                 สรุปรายงานและบทเรียนเป็นแผนผังความคิดด้วย AI
               </h2>
               <p className="text-xs sm:text-sm text-[var(--gw-text-muted)] leading-relaxed">
-                อัปโหลดไฟล์ PDF, DOCX หรือ TXT เพื่อสกัดหัวข้อสำคัญ สร้าง Mind Map แบบโต้ตอบได้ พร้อมผู้ช่วยแชท AI และแบบทดสอบทบทวนความรู้
+                อัปโหลดไฟล์ PDF, DOCX หรือ TXT เพื่อสกัดหัวข้อสำคัญ สร้าง Mind Map แบบโต้ตอบได้ พร้อมผู้ช่วยแชท AI และการแชร์แผนผังร่วมกับทีม
               </p>
             </div>
 
@@ -148,11 +148,11 @@ export default function LoginPage() {
 
               <div className="auth-stagger flex items-center gap-3 p-3 rounded-2xl bg-[var(--gw-accent-soft)]/50 border border-[var(--gw-border)] hover:border-[var(--gw-accent)]/40 hover:-translate-y-0.5 transition-all duration-300">
                 <div className="w-9 h-9 rounded-xl bg-[var(--gw-accent)]/15 text-[var(--gw-accent)] flex items-center justify-center shrink-0">
-                  <GraduationCap className="w-4 h-4" />
+                  <MessageSquareText className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-[var(--gw-text)]">Study Center & AI Chat</p>
-                  <p className="text-[11px] text-[var(--gw-text-muted)]">ถาม-ตอบเนื้อหา พร้อมทำ Quizzes และ Flashcards ทบทวนสอบ</p>
+                  <p className="text-xs font-bold text-[var(--gw-text)]">AI Chat & Collaboration</p>
+                  <p className="text-[11px] text-[var(--gw-text-muted)]">ถาม-ตอบเนื้อหาจากเอกสารและแชร์ Mind Map กับทีม</p>
                 </div>
               </div>
             </div>

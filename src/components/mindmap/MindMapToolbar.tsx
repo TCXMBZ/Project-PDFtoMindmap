@@ -20,6 +20,7 @@ import {
   LayoutGrid,
   Sun,
   Moon,
+  Eye,
 } from 'lucide-react';
 import { useGlass } from '@/components/layout/GlassContext';
 
@@ -42,6 +43,8 @@ interface MindMapToolbarProps {
   onAiGenerate: () => void;
   isAiGenerating: boolean;
   onAutoLayout?: () => void;
+  readOnly?: boolean;
+  canShare?: boolean;
 }
 
 export default function MindMapToolbar({
@@ -61,6 +64,8 @@ export default function MindMapToolbar({
   onAiGenerate,
   isAiGenerating,
   onAutoLayout,
+  readOnly = false,
+  canShare = true,
 }: MindMapToolbarProps) {
   const { theme, toggleTheme } = useGlass();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -122,7 +127,7 @@ export default function MindMapToolbar({
         </Link>
 
         <div className="flex items-center gap-2 min-w-0">
-          {isEditingTitle ? (
+          {!readOnly && isEditingTitle ? (
             <input
               type="text"
               value={currentTitle}
@@ -132,6 +137,10 @@ export default function MindMapToolbar({
               autoFocus
               className="gw-search min-h-[44px] sm:min-h-[36px] text-sm font-bold text-[var(--gw-text)] px-2.5 py-1 rounded-lg outline-none"
             />
+          ) : readOnly ? (
+            <span className="min-h-[44px] sm:min-h-[36px] flex items-center text-sm sm:text-base font-bold text-[var(--gw-text)] truncate max-w-[180px] sm:max-w-xs md:max-w-md">
+              {title}
+            </span>
           ) : (
             <button
               type="button"
@@ -147,7 +156,14 @@ export default function MindMapToolbar({
             </button>
           )}
 
-          {renderSaveBadge()}
+          {readOnly ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+              <Eye className="w-3 h-3 shrink-0" />
+              โหมดดูอย่างเดียว
+            </span>
+          ) : (
+            renderSaveBadge()
+          )}
         </div>
       </div>
 
@@ -218,7 +234,7 @@ export default function MindMapToolbar({
           {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
 
-        {onAutoLayout && (
+        {!readOnly && onAutoLayout && (
           <button
             type="button"
             onClick={onAutoLayout}
@@ -232,17 +248,19 @@ export default function MindMapToolbar({
         )}
 
         {/* AI Generate Mind Map button */}
-        <button
-          type="button"
-          onClick={onAiGenerate}
-          disabled={isAiGenerating}
-          className="gw-button-primary flex min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold items-center gap-1.5 sm:gap-2 shadow-xs cursor-pointer disabled:opacity-60"
-          title="จัดโครงสร้างอัตโนมัติด้วย AI"
-        >
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden sm:inline">{isAiGenerating ? 'กำลังวิเคราะห์...' : 'AI Generate'}</span>
-          <span className="sm:hidden">{isAiGenerating ? '...' : 'AI'}</span>
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={onAiGenerate}
+            disabled={isAiGenerating}
+            className="gw-button-primary flex min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold items-center gap-1.5 sm:gap-2 shadow-xs cursor-pointer disabled:opacity-60"
+            title="จัดโครงสร้างอัตโนมัติด้วย AI"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">{isAiGenerating ? 'กำลังวิเคราะห์...' : 'AI Generate'}</span>
+            <span className="sm:hidden">{isAiGenerating ? '...' : 'AI'}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -254,29 +272,33 @@ export default function MindMapToolbar({
           <span className="hidden sm:inline">Export</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenShare}
-          className="gw-button min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer"
-          title="แชร์ลิงก์"
-        >
-          <Share2 className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
-          <span className="hidden sm:inline">Share</span>
-        </button>
+        {canShare && (
+          <button
+            type="button"
+            onClick={onOpenShare}
+            className="gw-button min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer"
+            title="แชร์ลิงก์"
+          >
+            <Share2 className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+            <span className="hidden sm:inline">Share</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={onSave}
-          disabled={saveStatus === 'saving'}
-          className="gw-button-primary min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-60"
-        >
-          {saveStatus === 'saving' ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Save className="w-3.5 h-3.5" />
-          )}
-          <span>Save</span>
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={onSave}
+            disabled={saveStatus === 'saving'}
+            className="gw-button-primary min-h-[44px] sm:min-h-[36px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-60"
+          >
+            {saveStatus === 'saving' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Save className="w-3.5 h-3.5" />
+            )}
+            <span>Save</span>
+          </button>
+        )}
       </div>
     </div>
   );

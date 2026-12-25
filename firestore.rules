@@ -10,6 +10,19 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function userEmailLower() {
+      return request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isSharedWithCurrentUser(data) {
+      return isSignedIn()
+        && data.sharedWithEmails is list
+        && userEmailLower() != ''
+        && userEmailLower() in data.sharedWithEmails;
+    }
+
     // User profiles: each user can only read and write their own profile document
     match /users/{userId} {
       allow read, write: if isOwner(userId);
@@ -24,13 +37,40 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid;
     }
 
-    // Mind Maps: only the owner can access
+    // Mind Maps: owner has full access; shared users / public link can read (and update when shareAccess == 'edit')
     match /mindmaps/{mindmapId} {
-      allow read, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn()
-        && resource.data.userId == request.auth.uid
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || resource.data.isPublic == true
+        || isSharedWithCurrentUser(resource.data)
+      );
+
+      allow create: if isSignedIn()
         && request.resource.data.userId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && request.resource.data.userId == resource.data.userId
+        && (
+          resource.data.userId == request.auth.uid
+          || (
+            resource.data.shareAccess == 'edit'
+            && (
+              resource.data.isPublic == true
+              || isSharedWithCurrentUser(resource.data)
+            )
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'userId',
+              'isPublic',
+              'shareAccess',
+              'sharedWithEmails',
+              'ownerName',
+              'ownerEmail'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
     }
 
     // Chat History: only the owner can access
@@ -42,7 +82,7 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid;
     }
 
-    // Study Sessions: only the owner can access
+    // Study Sessions: kept owner-only for backward compatibility
     match /studySessions/{sessionId} {
       allow read, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
