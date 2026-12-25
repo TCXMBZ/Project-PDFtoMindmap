@@ -1,10 +1,25 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { X, Download, FileImage, FileText, Code, Check, AlertCircle } from 'lucide-react';
+import {
+  X,
+  Download,
+  FileImage,
+  FileText,
+  Code,
+  Check,
+  AlertCircle,
+  Sparkles,
+} from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import type { Edge, Node } from '@xyflow/react';
+import {
+  getNodesBounds,
+  getViewportForBounds,
+  type Edge,
+  type Node,
+} from '@xyflow/react';
+import { estimateNodeSize } from '@/lib/mindmapLayouts';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -14,6 +29,11 @@ interface ExportModalProps {
   edges?: Edge[];
   canvasRef?: React.RefObject<HTMLDivElement | null>;
 }
+
+type ExportQuality = 2 | 3;
+
+const BOUNDS_PADDING_PX = 96;
+const MAX_CANVAS_EDGE_PX = 4800; // Safe max dimension for browser canvas across devices
 
 function toSafeFilename(title: string): string {
   const cleaned = title.trim().replace(/[<>:"/\\|?*]+/g, '_').replace(/\s+/g, '_');
@@ -29,6 +49,29 @@ function triggerDownload(dataUrl: string, filename: string) {
   document.body.removeChild(link);
 }
 
+/**
+ * Ensure every node has reliable width/height so `getNodesBounds` produces tight,
+ * accurate bounds even if a node has not reported DOM measurements yet.
+ */
+function ensureMeasuredNodes(nodes: Node[]): Node[] {
+  return nodes.map((n) => {
+    const hasMeasured =
+      typeof n.measured?.width === 'number' &&
+      n.measured.width > 0 &&
+      typeof n.measured?.height === 'number' &&
+      n.measured.height > 0;
+    if (hasMeasured) return n;
+    const est = estimateNodeSize(n);
+    return {
+      ...n,
+      measured: {
+        width: est.width,
+        height: est.height,
+      },
+    };
+  });
+}
+
 export default function ExportModal({
   isOpen,
   onClose,
@@ -40,6 +83,7 @@ export default function ExportModal({
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloaded, setDownloaded] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [quality, setQuality] = useState<ExportQuality>(2);
 
   const handleClose = React.useCallback(() => {
     setErrorMsg('');
@@ -57,25 +101,61 @@ export default function ExportModal({
 
   if (!isOpen) return null;
 
-  const captureCanvasPng = async (): Promise<string> => {
-    const target =
-      canvasRef?.current?.querySelector('.react-flow__viewport') ||
-      canvasRef?.current ||
-      document.querySelector('.react-flow');
+  const captureUltraHdCanvas = async (
+    pixelRatio: ExportQuality
+  ): Promise<{ dataUrl: string; width: number; height: number }> => {
+    const viewportEl =
+      (canvasRef?.current?.querySelector('.react-flow__viewport') as HTMLElement | null) ||
+      (document.querySelector('.react-flow__viewport') as HTMLElement | null);
 
-    if (!(target instanceof HTMLElement)) {
+    if (!viewportEl) {
       throw new Error('ไม่พบพื้นที่แคนวาสสำหรับส่งออกรูปภาพ');
     }
 
-    const container =
-      (canvasRef?.current?.querySelector('.react-flow') as HTMLElement | null) ||
-      (document.querySelector('.react-flow') as HTMLElement | null) ||
-      target;
+    if (nodes.length === 0) {
+      throw new Error('ยังไม่มีโหนดในแผนผังสำหรับส่งออก');
+    }
 
-    return toPng(container, {
+    const measuredNodes = ensureMeasuredNodes(nodes);
+    const rawBounds = getNodesBounds(measuredNodes);
+
+    const paddedBounds = {
+      x: rawBounds.x - BOUNDS_PADDING_PX,
+      y: rawBounds.y - BOUNDS_PADDING_PX,
+      width: Math.max(200, rawBounds.width + BOUNDS_PADDING_PX * 2),
+      height: Math.max(160, rawBounds.height + BOUNDS_PADDING_PX * 2),
+    };
+
+    // Scale >= 1.0 whenever possible; cap total canvas pixels safely for browser memory
+    const maxSafeLogicalDim =
+      pixelRatio === 3 ? Math.floor(MAX_CANVAS_EDGE_PX * 0.72) : MAX_CANVAS_EDGE_PX;
+    const longestSide = Math.max(paddedBounds.width, paddedBounds.height);
+    const fitScale = longestSide > maxSafeLogicalDim ? maxSafeLogicalDim / longestSide : 1;
+
+    const exportWidth = Math.max(480, Math.round(paddedBounds.width * fitScale));
+    const exportHeight = Math.max(320, Math.round(paddedBounds.height * fitScale));
+
+    const viewport = getViewportForBounds(
+      paddedBounds,
+      exportWidth,
+      exportHeight,
+      0.2,
+      2,
+      0
+    );
+
+    const dataUrl = await toPng(viewportEl, {
       cacheBust: true,
-      pixelRatio: 2,
+      pixelRatio,
       backgroundColor: '#ffffff',
+      width: exportWidth,
+      height: exportHeight,
+      style: {
+        width: `${exportWidth}px`,
+        height: `${exportHeight}px`,
+        transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+        transformOrigin: '0 0',
+      },
       filter: (el) => {
         if (!(el instanceof HTMLElement)) return true;
         return (
@@ -87,6 +167,8 @@ export default function ExportModal({
         );
       },
     });
+
+    return { dataUrl, width: exportWidth, height: exportHeight };
   };
 
   const handleExport = async (format: string) => {
@@ -131,31 +213,17 @@ export default function ExportModal({
         triggerDownload(url, `${filenameBase}.json`);
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       } else if (format === 'png') {
-        const dataUrl = await captureCanvasPng();
-        triggerDownload(dataUrl, `${filenameBase}.png`);
+        const { dataUrl } = await captureUltraHdCanvas(quality);
+        triggerDownload(dataUrl, `${filenameBase}_${quality}x.png`);
       } else if (format === 'pdf') {
-        const dataUrl = await captureCanvasPng();
-        const img = new Image();
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error('ไม่สามารถสร้างรูปภาพสำหรับ PDF ได้'));
-          img.src = dataUrl;
-        });
-
+        const { dataUrl, width, height } = await captureUltraHdCanvas(quality);
         const pdf = new jsPDF({
-          orientation: img.width >= img.height ? 'landscape' : 'portrait',
+          orientation: width >= height ? 'landscape' : 'portrait',
           unit: 'px',
-          format: 'a4',
+          format: [width, height],
+          hotfixes: ['px_scaling'],
         });
-        const pageW = pdf.internal.pageSize.getWidth();
-        const pageH = pdf.internal.pageSize.getHeight();
-        const ratio = Math.min((pageW - 32) / img.width, (pageH - 32) / img.height);
-        const renderW = img.width * ratio;
-        const renderH = img.height * ratio;
-        const x = (pageW - renderW) / 2;
-        const y = (pageH - renderH) / 2;
-
-        pdf.addImage(dataUrl, 'PNG', x, y, renderW, renderH);
+        pdf.addImage(dataUrl, 'PNG', 0, 0, width, height);
         pdf.save(`${filenameBase}.pdf`);
       }
 
@@ -174,15 +242,15 @@ export default function ExportModal({
   const exportOptions = [
     {
       id: 'png',
-      name: 'รูปภาพความละเอียดสูง (PNG)',
-      desc: 'เหมาะสำหรับใส่ในรายงาน สไลด์นำเสนอ หรือแชร์บนโซเชียล',
+      name: `รูปภาพ Ultra-HD (PNG ${quality}x)`,
+      desc: 'พอดีกรอบโหนดทั้งหมด ไม่มีขอบขาวส่วนเกิน ตัวหนังสือคมชัด',
       icon: FileImage,
       color: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/20',
     },
     {
       id: 'pdf',
-      name: 'เอกสาร PDF',
-      desc: 'คมชัด พร้อมพิมพ์หรือแนบส่งงานอาจารย์',
+      name: 'เอกสาร PDF (สัดส่วนพอดีผัง)',
+      desc: 'ความละเอียดสูง ปรับขนาดหน้าตรงตามอัตราส่วนแผนผัง พร้อมพิมพ์',
       icon: FileText,
       color: 'bg-rose-500/15 text-rose-500 border border-rose-500/20',
     },
@@ -217,7 +285,9 @@ export default function ExportModal({
               <h3 id="export-modal-title" className="font-bold text-base text-[var(--gw-text)]">
                 ส่งออก Mind Map
               </h3>
-              <p className="text-xs text-[var(--gw-text-muted)]">{mindMapTitle}</p>
+              <p className="text-xs text-[var(--gw-text-muted)] truncate max-w-[260px]">
+                {mindMapTitle}
+              </p>
             </div>
           </div>
           <button
@@ -230,13 +300,48 @@ export default function ExportModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-3">
+        <div className="p-5 space-y-3.5">
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-500">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
           )}
+
+          {/* Resolution / Quality Selector */}
+          <div
+            className="p-3 rounded-xl border gw-divider flex items-center justify-between gap-3"
+            style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--gw-text)]">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--gw-accent)] shrink-0" />
+              <span>ความคมชัด PNG / PDF</span>
+            </div>
+            <div className="gw-segment inline-flex items-center p-0.5 rounded-lg gap-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setQuality(2)}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  quality === 2
+                    ? 'gw-segment-active'
+                    : 'text-[var(--gw-text-muted)] hover:text-[var(--gw-text)]'
+                }`}
+              >
+                Standard 2x
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuality(3)}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  quality === 3
+                    ? 'gw-segment-active'
+                    : 'text-[var(--gw-text-muted)] hover:text-[var(--gw-text)]'
+                }`}
+              >
+                Ultra HD 3x
+              </button>
+            </div>
+          </div>
 
           {exportOptions.map((opt) => {
             const Icon = opt.icon;
@@ -249,24 +354,26 @@ export default function ExportModal({
                 className="p-4 rounded-xl border gw-divider hover:border-[var(--gw-accent)] transition flex items-center justify-between gap-3 group"
                 style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <div
                     className={`w-10 h-10 rounded-xl ${opt.color} flex items-center justify-center shrink-0`}
                   >
                     <Icon className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h4 className="font-bold text-xs text-[var(--gw-text)] group-hover:text-[var(--gw-accent)] transition-colors">
                       {opt.name}
                     </h4>
-                    <p className="text-[11px] text-[var(--gw-text-muted)] mt-0.5">{opt.desc}</p>
+                    <p className="text-[11px] text-[var(--gw-text-muted)] mt-0.5 leading-relaxed">
+                      {opt.desc}
+                    </p>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => handleExport(opt.id)}
-                  disabled={isThisDownloading}
+                  disabled={Boolean(downloading)}
                   className="gw-button px-3.5 py-1.5 rounded-lg group-hover:bg-[var(--gw-accent)] group-hover:text-white group-hover:border-[var(--gw-accent)] text-xs font-semibold transition shrink-0 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
                   {isThisDownloading ? (
@@ -289,9 +396,12 @@ export default function ExportModal({
         </div>
 
         <div
-          className="p-4 border-t gw-divider flex justify-end"
+          className="p-4 border-t gw-divider flex items-center justify-between"
           style={{ background: 'rgba(var(--gw-surface-rgb), 0.45)' }}
         >
+          <span className="text-[11px] text-[var(--gw-text-muted)]">
+            แคปทั้ง {nodes.length} โหนดอัตโนมัติ (ไม่ขึ้นกับมุมซูมบนจอ)
+          </span>
           <button
             type="button"
             onClick={handleClose}
