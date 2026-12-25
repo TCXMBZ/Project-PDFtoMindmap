@@ -13,12 +13,7 @@ import {
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import {
-  getNodesBounds,
-  getViewportForBounds,
-  type Edge,
-  type Node,
-} from '@xyflow/react';
+import type { Edge, Node } from '@xyflow/react';
 import { estimateNodeSize } from '@/lib/mindmapLayouts';
 
 interface ExportModalProps {
@@ -32,7 +27,7 @@ interface ExportModalProps {
 
 type ExportQuality = 2 | 3;
 
-const BOUNDS_PADDING_PX = 96;
+const BOUNDS_PADDING_PX = 80;
 const MAX_CANVAS_EDGE_PX = 4800; // Safe max dimension for browser canvas across devices
 
 function toSafeFilename(title: string): string {
@@ -50,26 +45,48 @@ function triggerDownload(dataUrl: string, filename: string) {
 }
 
 /**
- * Ensure every node has reliable width/height so `getNodesBounds` produces tight,
- * accurate bounds even if a node has not reported DOM measurements yet.
+ * Compute exact symmetric bounding box across all nodes using live DOM
+ * `offsetWidth`/`offsetHeight` first (falling back to measured / estimated size).
  */
-function ensureMeasuredNodes(nodes: Node[]): Node[] {
-  return nodes.map((n) => {
-    const hasMeasured =
-      typeof n.measured?.width === 'number' &&
-      n.measured.width > 0 &&
-      typeof n.measured?.height === 'number' &&
-      n.measured.height > 0;
-    if (hasMeasured) return n;
+function computeExactNodesBounds(
+  viewportEl: HTMLElement,
+  nodes: Node[]
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const n of nodes) {
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(n.id)
+        : n.id.replace(/["\\]/g, '\\$&');
+    const domEl = viewportEl.querySelector(
+      `.react-flow__node[data-id="${escapedId}"]`
+    ) as HTMLElement | null;
+
     const est = estimateNodeSize(n);
-    return {
-      ...n,
-      measured: {
-        width: est.width,
-        height: est.height,
-      },
-    };
-  });
+    const width =
+      domEl && domEl.offsetWidth > 0
+        ? domEl.offsetWidth
+        : typeof n.measured?.width === 'number' && n.measured.width > 0
+          ? n.measured.width
+          : est.width;
+    const height =
+      domEl && domEl.offsetHeight > 0
+        ? domEl.offsetHeight
+        : typeof n.measured?.height === 'number' && n.measured.height > 0
+          ? n.measured.height
+          : est.height;
+
+    minX = Math.min(minX, n.position.x);
+    minY = Math.min(minY, n.position.y);
+    maxX = Math.max(maxX, n.position.x + width);
+    maxY = Math.max(maxY, n.position.y + height);
+  }
+
+  return { minX, minY, maxX, maxY };
 }
 
 export default function ExportModal({
@@ -116,33 +133,21 @@ export default function ExportModal({
       throw new Error('ยังไม่มีโหนดในแผนผังสำหรับส่งออก');
     }
 
-    const measuredNodes = ensureMeasuredNodes(nodes);
-    const rawBounds = getNodesBounds(measuredNodes);
+    const { minX, minY, maxX, maxY } = computeExactNodesBounds(viewportEl, nodes);
+    const PAD = BOUNDS_PADDING_PX;
 
-    const paddedBounds = {
-      x: rawBounds.x - BOUNDS_PADDING_PX,
-      y: rawBounds.y - BOUNDS_PADDING_PX,
-      width: Math.max(200, rawBounds.width + BOUNDS_PADDING_PX * 2),
-      height: Math.max(160, rawBounds.height + BOUNDS_PADDING_PX * 2),
-    };
+    const rawWidth = Math.ceil(maxX - minX + PAD * 2);
+    const rawHeight = Math.ceil(maxY - minY + PAD * 2);
 
-    // Scale >= 1.0 whenever possible; cap total canvas pixels safely for browser memory
-    const maxSafeLogicalDim =
+    // Keep scale = 1.0 whenever within safe canvas memory limit
+    const maxSafeDim =
       pixelRatio === 3 ? Math.floor(MAX_CANVAS_EDGE_PX * 0.72) : MAX_CANVAS_EDGE_PX;
-    const longestSide = Math.max(paddedBounds.width, paddedBounds.height);
-    const fitScale = longestSide > maxSafeLogicalDim ? maxSafeLogicalDim / longestSide : 1;
+    const scale = Math.min(1, maxSafeDim / Math.max(rawWidth, rawHeight));
 
-    const exportWidth = Math.max(480, Math.round(paddedBounds.width * fitScale));
-    const exportHeight = Math.max(320, Math.round(paddedBounds.height * fitScale));
-
-    const viewport = getViewportForBounds(
-      paddedBounds,
-      exportWidth,
-      exportHeight,
-      0.2,
-      2,
-      0
-    );
+    const exportWidth = Math.ceil(rawWidth * scale);
+    const exportHeight = Math.ceil(rawHeight * scale);
+    const translateX = (-minX + PAD) * scale;
+    const translateY = (-minY + PAD) * scale;
 
     const dataUrl = await toPng(viewportEl, {
       cacheBust: true,
@@ -153,8 +158,12 @@ export default function ExportModal({
       style: {
         width: `${exportWidth}px`,
         height: `${exportHeight}px`,
-        transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+        transform: `translate(${translateX}px, ${translateY}px) scale(${scale})`,
         transformOrigin: '0 0',
+        top: '0',
+        left: '0',
+        margin: '0',
+        padding: '0',
       },
       filter: (el) => {
         if (!(el instanceof HTMLElement)) return true;
