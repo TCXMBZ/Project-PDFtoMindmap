@@ -43,6 +43,12 @@ import {
   normalizeEdges,
   routeEdgesToNearestHandles,
 } from '@/lib/mindmapRouting';
+import {
+  MINDMAP_THEME_PRESETS,
+  applyThemePreset,
+  computeMindMapLayout,
+  type MindMapLayoutType,
+} from '@/lib/mindmapLayouts';
 
 interface MindMapEditorClientProps {
   id: string;
@@ -143,6 +149,10 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [rootDeleteAlertOpen, setRootDeleteAlertOpen] = useState(false);
   const [isAiGenerating, setIsAiGenerating] = useState(false);
+  const [activeLayout, setActiveLayout] = useState<MindMapLayoutType>('balanced');
+  const [activeThemeIndex, setActiveThemeIndex] = useState(0);
+  const [themeToast, setThemeToast] = useState<string | null>(null);
+  const themeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
@@ -704,7 +714,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     [pushHistory, setNodes, setEdges, markDirty]
   );
 
-  // Hierarchical Tree Auto-Layout + nearest-side edge routing
+  // Zero-overlap Auto-Layout (uses current layout mode & real Thai/English text dimensions)
   const handleAutoLayout = useCallback(() => {
     const currentNodes = nodesRef.current;
     const currentEdges = edgesRef.current;
@@ -712,112 +722,15 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
 
     pushHistory(currentNodes, currentEdges);
 
-    const nodeIds = new Set(currentNodes.map((n) => n.id));
-    const childrenMap = new Map<string, string[]>();
-    const inDegree = new Map<string, number>();
+    const { nodes: nextNodes, edges: nextEdges } = computeMindMapLayout(
+      currentNodes,
+      currentEdges,
+      activeLayout,
+      { resetManualHandles: true }
+    );
 
-    for (const n of currentNodes) {
-      childrenMap.set(n.id, []);
-      inDegree.set(n.id, 0);
-    }
-
-    for (const e of currentEdges) {
-      if (nodeIds.has(e.source) && nodeIds.has(e.target) && e.source !== e.target) {
-        const list = childrenMap.get(e.source)!;
-        if (!list.includes(e.target)) {
-          list.push(e.target);
-          inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
-        }
-      }
-    }
-
-    const roots: string[] = [];
-    if (nodeIds.has('root')) roots.push('root');
-    for (const n of currentNodes) {
-      if ((inDegree.get(n.id) || 0) === 0 && !roots.includes(n.id)) roots.push(n.id);
-    }
-    if (roots.length === 0) roots.push(currentNodes[0].id);
-
-    const visited = new Set<string>();
-    const treeChildren = new Map<string, string[]>();
-
-    const buildSpanningTree = (nodeId: string) => {
-      visited.add(nodeId);
-      const validChildren: string[] = [];
-      for (const childId of childrenMap.get(nodeId) || []) {
-        if (!visited.has(childId)) {
-          visited.add(childId);
-          validChildren.push(childId);
-        }
-      }
-      treeChildren.set(nodeId, validChildren);
-      for (const childId of validChildren) {
-        buildSpanningTree(childId);
-      }
-    };
-
-    const forestRoots: string[] = [];
-    for (const r of roots) {
-      if (!visited.has(r)) {
-        forestRoots.push(r);
-        buildSpanningTree(r);
-      }
-    }
-    for (const n of currentNodes) {
-      if (!visited.has(n.id)) {
-        forestRoots.push(n.id);
-        buildSpanningTree(n.id);
-      }
-    }
-
-    const COLUMN_GAP_X = 350;
-    const NODE_HEIGHT = 110;
-    const VERTICAL_GAP = 42;
-    const SLOT_HEIGHT = NODE_HEIGHT + VERTICAL_GAP;
-
-    const subtreeHeights = new Map<string, number>();
-    const computeHeight = (nodeId: string): number => {
-      const children = treeChildren.get(nodeId) || [];
-      if (children.length === 0) {
-        subtreeHeights.set(nodeId, SLOT_HEIGHT);
-        return SLOT_HEIGHT;
-      }
-      const sum = children.reduce((acc, cid) => acc + computeHeight(cid), 0);
-      subtreeHeights.set(nodeId, sum);
-      return sum;
-    };
-
-    const totalForestHeight = forestRoots.reduce((acc, r) => acc + computeHeight(r), 0);
-    const positions = new Map<string, { x: number; y: number }>();
-
-    const assignPositions = (nodeId: string, depth: number, startY: number) => {
-      const height = subtreeHeights.get(nodeId) || SLOT_HEIGHT;
-      positions.set(nodeId, {
-        x: depth * COLUMN_GAP_X,
-        y: startY + height / 2 - NODE_HEIGHT / 2,
-      });
-
-      let childY = startY;
-      for (const cid of treeChildren.get(nodeId) || []) {
-        const ch = subtreeHeights.get(cid) || SLOT_HEIGHT;
-        assignPositions(cid, depth + 1, childY);
-        childY += ch;
-      }
-    };
-
-    let currentRootY = -totalForestHeight / 2;
-    for (const r of forestRoots) {
-      const rh = subtreeHeights.get(r) || SLOT_HEIGHT;
-      assignPositions(r, 0, currentRootY);
-      currentRootY += rh;
-    }
-
-    const nextNodes = currentNodes.map((n) => {
-      const pos = positions.get(n.id);
-      return pos ? { ...n, position: pos } : n;
-    });
-    const nextEdges = routeEdgesToNearestHandles(nextNodes, currentEdges);
-
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
     setNodes(nextNodes);
     setEdges(nextEdges);
     markDirty();
@@ -825,7 +738,60 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     requestAnimationFrame(() => {
       reactFlowInstance.current?.fitView({ padding: 0.2, duration: 500 });
     });
-  }, [pushHistory, setNodes, setEdges, markDirty]);
+  }, [activeLayout, pushHistory, setNodes, setEdges, markDirty]);
+
+  // Shuffle Style & Layout (one-click theme + shapes + edges + zero-overlap layout)
+  const handleShuffleStyle = useCallback(() => {
+    if (isReadOnly) return;
+    const currentNodes = nodesRef.current;
+    const currentEdges = edgesRef.current;
+    if (currentNodes.length === 0) return;
+
+    pushHistory(currentNodes, currentEdges);
+
+    const totalPresets = MINDMAP_THEME_PRESETS.length;
+    const otherIndices = Array.from({ length: totalPresets }, (_, i) => i).filter(
+      (i) => i !== activeThemeIndex
+    );
+    const nextIndex =
+      otherIndices[Math.floor(Math.random() * otherIndices.length)] ?? 0;
+    const preset = MINDMAP_THEME_PRESETS[nextIndex];
+
+    const { nodes: nextNodes, edges: nextEdges } = applyThemePreset(
+      currentNodes,
+      currentEdges,
+      preset
+    );
+
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    setActiveThemeIndex(nextIndex);
+    setActiveLayout(preset.layout);
+    setPanelTextVersion((v) => v + 1);
+    markDirty();
+
+    const layoutLabel =
+      preset.layout === 'top-down'
+        ? 'บนลงล่าง'
+        : preset.layout === 'right-tree'
+          ? 'แตกกิ่งขวา'
+          : 'ซ้าย-ขวาสมดุล';
+    setThemeToast(`เปลี่ยนเป็นธีม "${preset.name}" • ผัง${layoutLabel}`);
+    if (themeToastTimerRef.current) clearTimeout(themeToastTimerRef.current);
+    themeToastTimerRef.current = setTimeout(() => setThemeToast(null), 2600);
+
+    requestAnimationFrame(() => {
+      reactFlowInstance.current?.fitView({ padding: 0.2, duration: 550 });
+    });
+  }, [isReadOnly, activeThemeIndex, pushHistory, setNodes, setEdges, markDirty]);
+
+  useEffect(() => {
+    return () => {
+      if (themeToastTimerRef.current) clearTimeout(themeToastTimerRef.current);
+    };
+  }, []);
 
   // AI Generate (adds a suggested branch + subtopic with smart handles)
   const handleAiGenerate = useCallback(() => {
@@ -1158,6 +1124,8 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           onAiGenerate={handleAiGenerate}
           isAiGenerating={isAiGenerating}
           onAutoLayout={handleAutoLayout}
+          onShuffleStyle={handleShuffleStyle}
+          activeThemeName={MINDMAP_THEME_PRESETS[activeThemeIndex]?.name}
           readOnly={isReadOnly}
           canShare={canManageSharing}
         />
@@ -1278,6 +1246,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               >
                 {selectedEdge ? 'เส้นโยง' : 'คุณสมบัติ'}
               </button>
+            </div>
+          )}
+
+          {/* Theme shuffle toast */}
+          {themeToast && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-semibold shadow-lg whitespace-nowrap animate-in fade-in slide-in-from-top-2 duration-200">
+              {themeToast}
             </div>
           )}
 

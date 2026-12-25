@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Edge, Node } from '@xyflow/react';
+import { computeMindMapLayout } from './mindmapLayouts';
 
 export interface AnalyzedMindMap {
   title: string;
@@ -351,10 +352,15 @@ function buildMindMapGraph(
   layoutSide(rightBranches, 1);
   layoutSide(leftBranches, -1);
 
+  // Run collision-free balanced layout engine based on real Thai/English text dimensions
+  const laidOut = computeMindMapLayout(nodes, edges, 'balanced', {
+    resetManualHandles: true,
+  });
+
   return {
     title: (payload.title || fallbackTitle).trim().slice(0, 80),
-    nodes,
-    edges,
+    nodes: laidOut.nodes,
+    edges: laidOut.edges,
   };
 }
 

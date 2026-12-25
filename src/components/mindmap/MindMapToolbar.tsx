@@ -18,6 +18,7 @@ import {
   Sparkles,
   Edit2,
   LayoutGrid,
+  Shuffle,
   Sun,
   Moon,
   Eye,
@@ -43,6 +44,8 @@ interface MindMapToolbarProps {
   onAiGenerate: () => void;
   isAiGenerating: boolean;
   onAutoLayout?: () => void;
+  onShuffleStyle?: () => void;
+  activeThemeName?: string;
   readOnly?: boolean;
   canShare?: boolean;
 }
@@ -64,6 +67,8 @@ export default function MindMapToolbar({
   onAiGenerate,
   isAiGenerating,
   onAutoLayout,
+  onShuffleStyle,
+  activeThemeName,
   readOnly = false,
   canShare = true,
 }: MindMapToolbarProps) {
@@ -239,11 +244,28 @@ export default function MindMapToolbar({
             type="button"
             onClick={onAutoLayout}
             className="gw-button min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 cursor-pointer"
-            title="จัดเรียงผังอัตโนมัติ"
+            title="จัดเรียงผังอัตโนมัติ (ไม่ทับกัน)"
             aria-label="จัดเรียงผังอัตโนมัติ"
           >
             <LayoutGrid className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
             <span className="hidden sm:inline">จัดเรียง</span>
+          </button>
+        )}
+
+        {!readOnly && onShuffleStyle && (
+          <button
+            type="button"
+            onClick={onShuffleStyle}
+            className="gw-button min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 cursor-pointer"
+            title={
+              activeThemeName
+                ? `สุ่มรูปแบบ (ปัจจุบัน: ${activeThemeName})`
+                : 'สุ่มรูปแบบสี รูปร่าง และการจัดเรียง'
+            }
+            aria-label="สุ่มรูปแบบ Mind Map"
+          >
+            <Shuffle className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+            <span className="hidden sm:inline">สุ่มรูปแบบ</span>
           </button>
         )}
 
