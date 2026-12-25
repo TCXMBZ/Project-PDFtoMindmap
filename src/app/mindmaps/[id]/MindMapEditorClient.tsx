@@ -49,6 +49,12 @@ import {
   computeMindMapLayout,
   type MindMapLayoutType,
 } from '@/lib/mindmapLayouts';
+import {
+  DEFAULT_CANVAS_BG_COLOR,
+  DEFAULT_CANVAS_BG_PATTERN,
+  getCanvasGridColor,
+  type CanvasBgPattern,
+} from '@/lib/mindmapStyles';
 
 interface MindMapEditorClientProps {
   id: string;
@@ -151,6 +157,10 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [activeLayout, setActiveLayout] = useState<MindMapLayoutType>('balanced');
   const [activeThemeIndex, setActiveThemeIndex] = useState(0);
+  const [canvasBgColor, setCanvasBgColor] = useState(DEFAULT_CANVAS_BG_COLOR);
+  const [canvasBgPattern, setCanvasBgPattern] = useState<CanvasBgPattern>(
+    DEFAULT_CANVAS_BG_PATTERN
+  );
   const [themeToast, setThemeToast] = useState<string | null>(null);
   const themeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -159,6 +169,16 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const nodesRef = useRef<Node[]>(nodes);
   const edgesRef = useRef<Edge[]>(edges);
   const titleRef = useRef<string>(title);
+  const canvasBgColorRef = useRef<string>(canvasBgColor);
+  const canvasBgPatternRef = useRef<CanvasBgPattern>(canvasBgPattern);
+
+  useEffect(() => {
+    canvasBgColorRef.current = canvasBgColor;
+  }, [canvasBgColor]);
+
+  useEffect(() => {
+    canvasBgPatternRef.current = canvasBgPattern;
+  }, [canvasBgPattern]);
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -209,6 +229,14 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         setIsPublic(remote.isPublic);
         setShareAccess(remote.shareAccess);
         setSharedWithEmails(remote.sharedWithEmails);
+        if (remote.canvasBgColor) {
+          setCanvasBgColor(remote.canvasBgColor);
+          canvasBgColorRef.current = remote.canvasBgColor;
+        }
+        if (remote.canvasBgPattern) {
+          setCanvasBgPattern(remote.canvasBgPattern);
+          canvasBgPatternRef.current = remote.canvasBgPattern;
+        }
         setSelectedNodeId(remote.accessRole === 'viewer' ? null : loadedNodes[0]?.id ?? null);
         setSelectedEdgeId(null);
         setSaveStatus('saved');
@@ -262,6 +290,8 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           nodes: currentNodes,
           edges: currentEdges,
           nodeCount: currentNodes.length,
+          canvasBgColor: canvasBgColorRef.current,
+          canvasBgPattern: canvasBgPatternRef.current,
         });
       } while (pendingResaveRef.current);
 
@@ -334,6 +364,24 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     (newTitle: string) => {
       setTitle(newTitle);
       titleRef.current = newTitle;
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  const handleCanvasBgColorChange = useCallback(
+    (color: string) => {
+      setCanvasBgColor(color);
+      canvasBgColorRef.current = color;
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  const handleCanvasBgPatternChange = useCallback(
+    (pattern: CanvasBgPattern) => {
+      setCanvasBgPattern(pattern);
+      canvasBgPatternRef.current = pattern;
       markDirty();
     },
     [markDirty]
@@ -1126,6 +1174,10 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           onAutoLayout={handleAutoLayout}
           onShuffleStyle={handleShuffleStyle}
           activeThemeName={MINDMAP_THEME_PRESETS[activeThemeIndex]?.name}
+          canvasBgColor={canvasBgColor}
+          canvasBgPattern={canvasBgPattern}
+          onCanvasBgColorChange={handleCanvasBgColorChange}
+          onCanvasBgPatternChange={handleCanvasBgPatternChange}
           readOnly={isReadOnly}
           canShare={canManageSharing}
         />
@@ -1161,10 +1213,11 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           </div>
         )}
 
-        {/* Center: React Flow Canvas (locked light theme for WYSIWYG export) */}
+        {/* Center: React Flow Canvas (customizable per mind map, independent of app theme) */}
         <div
           ref={canvasContainerRef}
-          className="flex-1 h-full relative bg-[#f8fafc] border border-slate-200/80 shadow-inner rounded-2xl overflow-hidden"
+          className="flex-1 h-full relative border border-slate-200/80 shadow-inner rounded-2xl overflow-hidden transition-colors duration-200"
+          style={{ backgroundColor: canvasBgColor }}
         >
           <ReactFlow
             nodes={nodesWithActions}
@@ -1205,12 +1258,20 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               style: { stroke: '#64748b', strokeWidth: 1.75 },
             }}
           >
-            <Background
-              color="#cbd5e1"
-              gap={20}
-              size={1.2}
-              variant={BackgroundVariant.Dots}
-            />
+            {canvasBgPattern !== 'none' && (
+              <Background
+                color={getCanvasGridColor(canvasBgColor)}
+                gap={canvasBgPattern === 'lines' ? 24 : 20}
+                size={canvasBgPattern === 'cross' ? 2 : 1.2}
+                variant={
+                  canvasBgPattern === 'lines'
+                    ? BackgroundVariant.Lines
+                    : canvasBgPattern === 'cross'
+                      ? BackgroundVariant.Cross
+                      : BackgroundVariant.Dots
+                }
+              />
+            )}
             <Controls
               showInteractive={false}
               className="!bg-transparent !border-none !shadow-none [&_button]:!min-w-[36px] [&_button]:!min-h-[36px] [&_button]:!bg-white/95 [&_button]:!border [&_button]:!border-slate-200 [&_button]:!text-slate-700 [&_button:hover]:!bg-emerald-50 [&_button:hover]:!text-emerald-700 [&_button]:!shadow-xs [&_button]:!rounded-lg [&_button]:!mb-1"
@@ -1350,6 +1411,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         nodes={nodes}
         edges={edges}
         canvasRef={canvasContainerRef}
+        canvasBgColor={canvasBgColor}
       />
       <ShareModal
         isOpen={shareOpen}

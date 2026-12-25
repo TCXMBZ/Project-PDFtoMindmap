@@ -82,6 +82,8 @@ export interface FirestoreMindMapRecord {
   edges: unknown[];
   nodeCount: number;
   coverColor?: string;
+  canvasBgColor?: string;
+  canvasBgPattern?: 'dots' | 'lines' | 'cross' | 'none';
   previewNodes?: string[];
   isPublic?: boolean;
   shareAccess?: ShareAccessLevel;
@@ -112,6 +114,8 @@ export interface LoadedMindMapData {
   sharedWithEmails: string[];
   ownerName: string;
   ownerEmail: string;
+  canvasBgColor?: string;
+  canvasBgPattern?: 'dots' | 'lines' | 'cross' | 'none';
 }
 
 export interface SharedMindMapItem extends MindMapItem {
@@ -545,6 +549,14 @@ export async function getMindMapById(
     sharedWithEmails,
     ownerName: typeof data.ownerName === 'string' ? data.ownerName : '',
     ownerEmail: typeof data.ownerEmail === 'string' ? data.ownerEmail : '',
+    canvasBgColor: typeof data.canvasBgColor === 'string' ? data.canvasBgColor : '#f8fafc',
+    canvasBgPattern:
+      data.canvasBgPattern === 'lines' ||
+      data.canvasBgPattern === 'cross' ||
+      data.canvasBgPattern === 'none' ||
+      data.canvasBgPattern === 'dots'
+        ? data.canvasBgPattern
+        : 'dots',
   };
 }
 
@@ -676,6 +688,8 @@ export interface UpdateMindMapInput {
   edges?: Edge[];
   nodeCount?: number;
   coverColor?: string;
+  canvasBgColor?: string;
+  canvasBgPattern?: 'dots' | 'lines' | 'cross' | 'none';
 }
 
 export async function updateMindMap(
@@ -745,6 +759,17 @@ export async function updateMindMap(
   }
   if (typeof data.coverColor === 'string') {
     payload.coverColor = data.coverColor;
+  }
+  if (typeof data.canvasBgColor === 'string') {
+    payload.canvasBgColor = data.canvasBgColor;
+  }
+  if (
+    data.canvasBgPattern === 'dots' ||
+    data.canvasBgPattern === 'lines' ||
+    data.canvasBgPattern === 'cross' ||
+    data.canvasBgPattern === 'none'
+  ) {
+    payload.canvasBgPattern = data.canvasBgPattern;
   }
 
   await updateDoc(doc(db, COLLECTIONS.MINDMAPS, mindmapId), payload);

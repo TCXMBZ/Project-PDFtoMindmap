@@ -4,6 +4,33 @@ export type NodeFontWeight = 'normal' | 'bold';
 
 export type EdgeShapeType = 'default' | 'smoothstep' | 'straight' | 'step';
 export type EdgeLinePattern = 'solid' | 'dashed' | 'dotted';
+export type CanvasBgPattern = 'dots' | 'lines' | 'cross' | 'none';
+
+export const DEFAULT_CANVAS_BG_COLOR = '#f8fafc';
+export const DEFAULT_CANVAS_BG_PATTERN: CanvasBgPattern = 'dots';
+
+export const CANVAS_BG_PRESETS = [
+  { color: '#ffffff', label: 'ขาวบริสุทธิ์' },
+  { color: '#f8fafc', label: 'กระดาษสว่าง' },
+  { color: '#fffbeb', label: 'ครีมอบอุ่น' },
+  { color: '#ecfdf5', label: 'เขียวมิ้นต์อ่อน' },
+  { color: '#f0f9ff', label: 'ฟ้าอ่อน' },
+  { color: '#f5f3ff', label: 'ลาเวนเดอร์อ่อน' },
+  { color: '#fff1f2', label: 'ชมพูพาสเทล' },
+  { color: '#f1f5f9', label: 'เทาสเลตอ่อน' },
+  { color: '#0f172a', label: 'เข้มพรีเซนต์' },
+] as const;
+
+export const CANVAS_PATTERN_OPTIONS: Array<{ value: CanvasBgPattern; label: string }> = [
+  { value: 'dots', label: 'จุด' },
+  { value: 'lines', label: 'ตารางเส้น' },
+  { value: 'cross', label: 'กากบาท' },
+  { value: 'none', label: 'พื้นเรียบ' },
+];
+
+export function getCanvasGridColor(bgColor: string): string {
+  return isLightColor(bgColor) ? '#cbd5e1' : 'rgba(226, 232, 240, 0.18)';
+}
 
 export const NODE_COLOR_PRESETS = [
   '#0f766e', // Teal Accent

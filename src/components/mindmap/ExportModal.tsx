@@ -23,6 +23,7 @@ interface ExportModalProps {
   nodes?: Node[];
   edges?: Edge[];
   canvasRef?: React.RefObject<HTMLDivElement | null>;
+  canvasBgColor?: string;
 }
 
 type ExportQuality = 2 | 3;
@@ -96,6 +97,7 @@ export default function ExportModal({
   nodes = [],
   edges = [],
   canvasRef,
+  canvasBgColor = '#ffffff',
 }: ExportModalProps) {
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloaded, setDownloaded] = useState<string | null>(null);
@@ -149,10 +151,11 @@ export default function ExportModal({
     const translateX = (-minX + PAD) * scale;
     const translateY = (-minY + PAD) * scale;
 
+    const resolvedBg = canvasBgColor?.trim() || '#ffffff';
     const dataUrl = await toPng(viewportEl, {
       cacheBust: true,
       pixelRatio,
-      backgroundColor: '#ffffff',
+      backgroundColor: resolvedBg,
       width: exportWidth,
       height: exportHeight,
       style: {
@@ -226,12 +229,15 @@ export default function ExportModal({
         triggerDownload(dataUrl, `${filenameBase}_${quality}x.png`);
       } else if (format === 'pdf') {
         const { dataUrl, width, height } = await captureUltraHdCanvas(quality);
+        const resolvedBg = canvasBgColor?.trim() || '#ffffff';
         const pdf = new jsPDF({
           orientation: width >= height ? 'landscape' : 'portrait',
           unit: 'px',
           format: [width, height],
           hotfixes: ['px_scaling'],
         });
+        pdf.setFillColor(resolvedBg);
+        pdf.rect(0, 0, width, height, 'F');
         pdf.addImage(dataUrl, 'PNG', 0, 0, width, height);
         pdf.save(`${filenameBase}.pdf`);
       }

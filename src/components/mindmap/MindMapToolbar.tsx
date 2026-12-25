@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ChevronLeft,
@@ -19,11 +19,22 @@ import {
   Edit2,
   LayoutGrid,
   Shuffle,
+  PaintBucket,
+  RotateCcw,
+  Check,
   Sun,
   Moon,
   Eye,
 } from 'lucide-react';
 import { useGlass } from '@/components/layout/GlassContext';
+import {
+  CANVAS_BG_PRESETS,
+  CANVAS_PATTERN_OPTIONS,
+  DEFAULT_CANVAS_BG_COLOR,
+  DEFAULT_CANVAS_BG_PATTERN,
+  isLightColor,
+  type CanvasBgPattern,
+} from '@/lib/mindmapStyles';
 
 export type SaveStatus = 'saved' | 'saving' | 'dirty' | 'error';
 
@@ -46,6 +57,10 @@ interface MindMapToolbarProps {
   onAutoLayout?: () => void;
   onShuffleStyle?: () => void;
   activeThemeName?: string;
+  canvasBgColor?: string;
+  canvasBgPattern?: CanvasBgPattern;
+  onCanvasBgColorChange?: (color: string) => void;
+  onCanvasBgPatternChange?: (pattern: CanvasBgPattern) => void;
   readOnly?: boolean;
   canShare?: boolean;
 }
@@ -69,12 +84,36 @@ export default function MindMapToolbar({
   onAutoLayout,
   onShuffleStyle,
   activeThemeName,
+  canvasBgColor = DEFAULT_CANVAS_BG_COLOR,
+  canvasBgPattern = DEFAULT_CANVAS_BG_PATTERN,
+  onCanvasBgColorChange,
+  onCanvasBgPatternChange,
   readOnly = false,
   canShare = true,
 }: MindMapToolbarProps) {
   const { theme, toggleTheme } = useGlass();
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [currentTitle, setCurrentTitle] = useState(title);
+  const [bgPopoverOpen, setBgPopoverOpen] = useState(false);
+  const bgPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!bgPopoverOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (bgPopoverRef.current && !bgPopoverRef.current.contains(e.target as Node)) {
+        setBgPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBgPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [bgPopoverOpen]);
 
   const handleTitleSubmit = () => {
     setIsEditingTitle(false);
@@ -267,6 +306,125 @@ export default function MindMapToolbar({
             <Shuffle className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
             <span className="hidden sm:inline">สุ่มรูปแบบ</span>
           </button>
+        )}
+
+        {/* Canvas Background Color & Pattern Popover */}
+        {!readOnly && onCanvasBgColorChange && onCanvasBgPatternChange && (
+          <div ref={bgPopoverRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setBgPopoverOpen((o) => !o)}
+              className={`gw-button min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 cursor-pointer ${
+                bgPopoverOpen ? 'ring-2 ring-[var(--gw-accent)]/40' : ''
+              }`}
+              title="ปรับพื้นหลัง Canvas (สีและลายตาราง)"
+              aria-label="ปรับพื้นหลัง Canvas"
+              aria-expanded={bgPopoverOpen}
+            >
+              <PaintBucket className="w-3.5 h-3.5 text-[var(--gw-accent)]" />
+              <span className="hidden sm:inline">พื้นหลัง</span>
+              <span
+                className="w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                style={{ backgroundColor: canvasBgColor }}
+              />
+            </button>
+
+            {bgPopoverOpen && (
+              <div className="gw-popover absolute right-0 top-full mt-2 w-72 rounded-2xl p-4 shadow-2xl z-50 space-y-3.5 animate-in fade-in zoom-in-95 duration-150">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[var(--gw-text)]">
+                    พื้นหลังแคนวาส (Canvas Background)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCanvasBgColorChange(DEFAULT_CANVAS_BG_COLOR);
+                      onCanvasBgPatternChange(DEFAULT_CANVAS_BG_PATTERN);
+                    }}
+                    className="text-[11px] font-semibold text-[var(--gw-text-muted)] hover:text-[var(--gw-accent)] inline-flex items-center gap-1 cursor-pointer"
+                    title="รีเซ็ตพื้นหลังเริ่มต้น"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    รีเซ็ต
+                  </button>
+                </div>
+
+                {/* Color Presets + Custom Picker */}
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold text-[var(--gw-text-muted)] block">
+                    สีพื้นหลัง
+                  </label>
+                  <div className="grid grid-cols-5 gap-2">
+                    {CANVAS_BG_PRESETS.map((preset) => {
+                      const active =
+                        canvasBgColor.toLowerCase() === preset.color.toLowerCase();
+                      const light = isLightColor(preset.color);
+                      return (
+                        <button
+                          key={preset.color}
+                          type="button"
+                          onClick={() => onCanvasBgColorChange(preset.color)}
+                          title={preset.label}
+                          aria-label={`เลือกสีพื้นหลัง ${preset.label}`}
+                          className={`h-8 rounded-lg border flex items-center justify-center cursor-pointer transition-transform hover:scale-105 ${
+                            active
+                              ? 'ring-2 ring-[var(--gw-accent)] ring-offset-1 border-slate-400'
+                              : 'border-slate-300/80'
+                          }`}
+                          style={{ backgroundColor: preset.color }}
+                        >
+                          {active && (
+                            <Check
+                              className="w-3.5 h-3.5"
+                              style={{ color: light ? '#0f172a' : '#ffffff' }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      className="h-8 rounded-lg border border-dashed border-[var(--gw-border-strong)] flex items-center justify-center cursor-pointer relative overflow-hidden text-xs font-bold text-[var(--gw-text-muted)] hover:border-[var(--gw-accent)]"
+                      title="เลือกสีเอง"
+                    >
+                      <input
+                        type="color"
+                        value={/^#[0-9a-f]{6}$/i.test(canvasBgColor) ? canvasBgColor : '#f8fafc'}
+                        onChange={(e) => onCanvasBgColorChange(e.target.value)}
+                        className="opacity-0 absolute inset-0 cursor-pointer"
+                      />
+                      +
+                    </label>
+                  </div>
+                </div>
+
+                {/* Pattern Picker */}
+                <div className="space-y-1.5 pt-1 border-t gw-divider">
+                  <label className="text-[11px] font-semibold text-[var(--gw-text-muted)] block pt-1">
+                    ลายพื้นหลัง
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {CANVAS_PATTERN_OPTIONS.map((opt) => {
+                      const active = canvasBgPattern === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => onCanvasBgPatternChange(opt.value)}
+                          className={`min-h-[34px] rounded-xl text-xs font-semibold transition cursor-pointer ${
+                            active
+                              ? 'bg-[var(--gw-accent)] text-white shadow-xs'
+                              : 'gw-button text-[var(--gw-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* AI Generate Mind Map button */}
