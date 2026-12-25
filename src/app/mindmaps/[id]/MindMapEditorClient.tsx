@@ -103,7 +103,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   );
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
 
-  const [isLoadingMap, setIsLoadingMap] = useState(!isMockId);
+  const [loadedMapKey, setLoadedMapKey] = useState<string | null>(isMockId ? id : null);
   const [notFound, setNotFound] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
 
@@ -116,9 +116,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   const isReadOnly = accessRole === 'viewer';
   const canManageSharing = accessRole === 'owner';
 
+  const isLoadingMap = !isMockId && (authLoading || (Boolean(user) && loadedMapKey !== id));
+
   // Track whether initial load from Firestore is finished so we don't auto-save empty state
   const isHydratedRef = useRef(isMockId);
   const isDirtyRef = useRef(false);
+  const saveInFlightRef = useRef(false);
+  const pendingResaveRef = useRef(false);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Undo / Redo history
@@ -160,20 +164,12 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
   // Load Firestore Mind Map when not a mock sample ID
   useEffect(() => {
     if (isMockId) {
-      setIsLoadingMap(false);
       isHydratedRef.current = true;
       return;
     }
-    if (authLoading) return;
-    if (!user) {
-      setIsLoadingMap(false);
-      setNotFound(true);
-      return;
-    }
+    if (authLoading || !user) return;
 
     let active = true;
-    setIsLoadingMap(true);
-    setNotFound(false);
     isHydratedRef.current = false;
 
     getUserProfile(user.uid)
@@ -188,12 +184,13 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         if (!active) return;
         if (!remote) {
           setNotFound(true);
-          setIsLoadingMap(false);
+          setLoadedMapKey(id);
           return;
         }
         const loadedNodes = remote.nodes.length > 0 ? remote.nodes : [];
         const loadedEdges = normalizeEdges(loadedNodes, remote.edges);
 
+        setNotFound(false);
         setTitle(remote.title);
         setNodes(loadedNodes);
         setEdges(loadedEdges);
@@ -206,7 +203,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         setSaveStatus('saved');
         isDirtyRef.current = false;
         isHydratedRef.current = true;
-        setIsLoadingMap(false);
+        setLoadedMapKey(id);
 
         requestAnimationFrame(() => {
           reactFlowInstance.current?.fitView({ padding: 0.2, duration: 350 });
@@ -216,7 +213,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         console.error('[MindMapEditor] Failed to load mind map from Firestore:', err);
         if (!active) return;
         setNotFound(true);
-        setIsLoadingMap(false);
+        setLoadedMapKey(id);
       });
 
     return () => {
@@ -224,7 +221,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     };
   }, [id, isMockId, user, authLoading, setNodes, setEdges]);
 
-  // Save helper
+  // Save helper with in-flight serialization to prevent overlapping race conditions
   const performSave = useCallback(async () => {
     if (isMockId || !user || !isHydratedRef.current || isReadOnly) {
       setSaveStatus('saved');
@@ -236,23 +233,50 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       autoSaveTimerRef.current = null;
     }
 
+    if (saveInFlightRef.current) {
+      pendingResaveRef.current = true;
+      return;
+    }
+
+    saveInFlightRef.current = true;
     setSaveStatus('saving');
     try {
-      const currentNodes = nodesRef.current;
-      const currentEdges = edgesRef.current;
-      await updateMindMap(id, user.uid, {
-        title: titleRef.current,
-        nodes: currentNodes,
-        edges: currentEdges,
-        nodeCount: currentNodes.length,
-      });
-      isDirtyRef.current = false;
-      setSaveStatus('saved');
+      do {
+        pendingResaveRef.current = false;
+        isDirtyRef.current = false;
+        const currentNodes = nodesRef.current;
+        const currentEdges = edgesRef.current;
+        await updateMindMap(id, user.uid, {
+          title: titleRef.current,
+          nodes: currentNodes,
+          edges: currentEdges,
+          nodeCount: currentNodes.length,
+        });
+      } while (pendingResaveRef.current);
+
+      if (!isDirtyRef.current) {
+        setSaveStatus('saved');
+      }
     } catch (err) {
       console.error('[MindMapEditor] Failed to save mind map:', err);
+      isDirtyRef.current = true;
       setSaveStatus('error');
+    } finally {
+      saveInFlightRef.current = false;
     }
   }, [id, isMockId, user, isReadOnly]);
+
+  // Warn before closing tab if there are unsaved changes
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirtyRef.current && !isReadOnly && !isMockId) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isReadOnly, isMockId]);
 
   // Schedule debounced Auto-save (~1.5s) honoring user's preference
   const markDirty = useCallback(() => {
@@ -389,6 +413,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       const updatedNodes = nodesRef.current.map((n) =>
         n.id === draggedNode.id ? { ...n, position: draggedNode.position } : n
       );
+      nodesRef.current = updatedNodes;
       const touchedIds = new Set([draggedNode.id]);
       setEdges((eds) => routeEdgesToNearestHandles(updatedNodes, eds, touchedIds));
     },
@@ -401,6 +426,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
       const updatedNodes = nodesRef.current.map((n) =>
         n.id === draggedNode.id ? { ...n, position: draggedNode.position } : n
       );
+      nodesRef.current = updatedNodes;
       const touchedIds = new Set([draggedNode.id]);
       setEdges((eds) => routeEdgesToNearestHandles(updatedNodes, eds, touchedIds));
       markDirty();
@@ -969,10 +995,10 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         ...n,
         data: {
           ...n.data,
-          onAddChild: handleAddChildFromNode,
+          onAddChild: isReadOnly ? undefined : handleAddChildFromNode,
         },
       })),
-    [nodes, handleAddChildFromNode]
+    [nodes, handleAddChildFromNode, isReadOnly]
   );
 
   // Highlight selected edge visually
@@ -1003,7 +1029,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
     );
   }
 
-  if (notFound) {
+  if (notFound || (!isMockId && !authLoading && !user)) {
     return (
       <div className="h-screen w-screen flex items-center justify-center p-4 bg-[var(--gw-bg)]">
         <div className="gw-glass rounded-3xl px-8 py-8 max-w-md w-full flex flex-col items-center gap-3 text-center">

@@ -106,6 +106,7 @@ function ChatContent() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectedDocIdRef = useRef(selectedDocId);
+  const nextMsgIdRef = useRef(1);
 
   useEffect(() => {
     selectedDocIdRef.current = selectedDocId;
@@ -226,8 +227,9 @@ function ChatContent() {
     const targetDocId = selectedDocId;
     const targetDoc = currentDoc;
 
+    const userMsgId = `user-${nextMsgIdRef.current++}`;
     const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
+      id: userMsgId,
       sender: 'user',
       text,
       timestamp: nowTimeThai(),
@@ -289,8 +291,9 @@ function ChatContent() {
         ? data.suggestedActions.map((s) => String(s).trim()).filter(Boolean).slice(0, 3)
         : undefined;
 
+      const aiMsgId = `ai-${nextMsgIdRef.current++}`;
       const aiMsg: ChatMessage = {
-        id: `ai-${Date.now()}`,
+        id: aiMsgId,
         sender: 'ai',
         text: data.reply,
         timestamp: nowTimeThai(),

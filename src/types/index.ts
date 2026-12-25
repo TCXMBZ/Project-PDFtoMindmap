@@ -10,6 +10,7 @@ export interface DocumentItem {
   uploadDate: string;
   status: ProcessingStatus;
   pageCount: number;
+  createdAtMs?: number;
   storagePath?: string;
   extractedText?: string;
   mindmapId?: string;
@@ -26,6 +27,7 @@ export interface MindMapItem {
   documentName: string;
   nodeCount: number;
   lastModified: string;
+  createdAtMs?: number;
   coverColor: string;
   previewNodes: string[];
 }

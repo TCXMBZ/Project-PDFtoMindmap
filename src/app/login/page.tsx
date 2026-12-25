@@ -50,7 +50,7 @@ export default function LoginPage() {
   return (
     <div
       ref={containerRef}
-      className="gw-root min-h-screen relative flex flex-col justify-center items-center p-4 sm:p-6 overflow-hidden"
+      className="gw-root min-h-screen relative flex flex-col justify-center items-center p-4 pt-16 sm:p-6 sm:pt-16 lg:pt-6 overflow-hidden"
     >
       {/* Ambient Floating Orbs */}
       <div aria-hidden="true" className="fixed inset-0 overflow-hidden pointer-events-none z-0">
@@ -159,7 +159,7 @@ export default function LoginPage() {
           </div>
 
           <div className="auth-stagger mt-8 pt-4 border-t border-[var(--gw-border)] flex items-center justify-between text-[11px] text-[var(--gw-text-muted)]">
-            <span>โครงงานระดับ ปวส.2 • UI/UX Prototype</span>
+            <span>โครงงานระดับ ปวส.2 • MindMap AI</span>
             <span className="font-semibold text-[var(--gw-accent)]">Student Plan Free</span>
           </div>
         </div>

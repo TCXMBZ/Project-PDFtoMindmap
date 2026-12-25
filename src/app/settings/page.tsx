@@ -119,7 +119,8 @@ function SettingsContent() {
   // Account real stats
   const [docs, setDocs] = useState<DocumentItem[]>([]);
   const [mindmapsCount, setMindmapsCount] = useState(0);
-  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+  const [loadedUid, setLoadedUid] = useState<string | null>(null);
+  const isLoadingProfile = Boolean(user?.uid && loadedUid !== user.uid);
 
   // Save & feedback state
   const [isSavingProfile, setIsSavingProfile] = useState(false);
@@ -129,29 +130,32 @@ function SettingsContent() {
   const [resetStatus, setResetStatus] = useState('');
   const [isResetting, setIsResetting] = useState(false);
 
-  // Avatar modal state
+  // Avatar modal state & broken-image fallback tracking
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [avatarDraftUrl, setAvatarDraftUrl] = useState('');
   const [isSavingAvatar, setIsSavingAvatar] = useState(false);
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+  const [failedDraftPhotoUrl, setFailedDraftPhotoUrl] = useState<string | null>(null);
+
+  const profilePhotoFailed = Boolean(photoURL && failedPhotoUrl === photoURL);
+  const draftPhotoTrimmed = avatarDraftUrl.trim();
+  const draftPhotoFailed = Boolean(draftPhotoTrimmed && failedDraftPhotoUrl === draftPhotoTrimmed);
 
   // Load real profile, preferences & storage stats from Firestore
   useEffect(() => {
-    if (!user?.uid) {
-      setIsLoadingProfile(false);
-      return;
-    }
+    if (!user?.uid) return;
 
     let active = true;
-    setIsLoadingProfile(true);
-    setEmail(user.email || '');
+    const currentUid = user.uid;
 
     Promise.all([
-      getUserProfile(user.uid).catch(() => null),
-      getUserDocuments(user.uid).catch(() => []),
-      getUserMindMaps(user.uid).catch(() => []),
+      getUserProfile(currentUid).catch(() => null),
+      getUserDocuments(currentUid).catch(() => []),
+      getUserMindMaps(currentUid).catch(() => []),
     ]).then(([profile, userDocs, userMaps]) => {
       if (!active) return;
 
+      setEmail(user.email || '');
       setName(
         profile?.displayName?.trim() ||
           user.displayName?.trim() ||
@@ -169,7 +173,7 @@ function SettingsContent() {
 
       setDocs(userDocs);
       setMindmapsCount(userMaps.length);
-      setIsLoadingProfile(false);
+      setLoadedUid(currentUid);
     });
 
     return () => {
@@ -338,11 +342,12 @@ function SettingsContent() {
           >
             <div className="flex flex-col sm:flex-row sm:items-center gap-5 pb-6 border-b border-[var(--gw-border)]">
               <div className="relative w-20 h-20 shrink-0">
-                {photoURL ? (
+                {photoURL && !profilePhotoFailed ? (
                   <img
                     src={photoURL}
                     alt={name || 'User Avatar'}
                     referrerPolicy="no-referrer"
+                    onError={() => setFailedPhotoUrl(photoURL)}
                     className="w-20 h-20 rounded-full object-cover ring-4 ring-[var(--gw-accent-soft)]"
                   />
                 ) : (
@@ -915,18 +920,24 @@ function SettingsContent() {
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="flex justify-center">
-                {avatarDraftUrl.trim() ? (
+              <div className="flex flex-col items-center gap-2">
+                {draftPhotoTrimmed && !draftPhotoFailed ? (
                   <img
-                    src={avatarDraftUrl.trim()}
+                    src={draftPhotoTrimmed}
                     alt="Avatar Preview"
                     referrerPolicy="no-referrer"
+                    onError={() => setFailedDraftPhotoUrl(draftPhotoTrimmed)}
                     className="w-20 h-20 rounded-full object-cover ring-4 ring-[var(--gw-accent-soft)]"
                   />
                 ) : (
                   <div className="w-20 h-20 rounded-full bg-[var(--gw-accent)] text-white text-2xl font-bold flex items-center justify-center ring-4 ring-[var(--gw-accent-soft)]">
                     {(name.charAt(0) || email.charAt(0) || 'U').toUpperCase()}
                   </div>
+                )}
+                {draftPhotoFailed && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    ไม่สามารถโหลดรูปจาก URL นี้ได้ ระบบจะแสดงตัวอักษรย่อแทน
+                  </p>
                 )}
               </div>
 

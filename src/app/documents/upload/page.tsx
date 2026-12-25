@@ -22,7 +22,7 @@ import { createDocumentAndMindMap } from '@/lib/firestore';
 import type { FileType } from '@/types';
 import type { Edge, Node } from '@xyflow/react';
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB (matches Vercel Serverless body limit)
 
 type ProcessStep = 'idle' | 'uploading' | 'extracting' | 'analyzing' | 'saving' | 'done';
 
@@ -70,7 +70,7 @@ export default function DocumentUploadPage() {
       return;
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setErrorMsg('ขนาดไฟล์เกิน 10 MB กรุณาเลือกไฟล์ที่มีขนาดไม่เกิน 10 MB');
+      setErrorMsg('ขนาดไฟล์เกิน 4 MB กรุณาบีบอัดหรือเลือกไฟล์ที่มีขนาดไม่เกิน 4 MB');
       return;
     }
     setSelectedFile(file);
@@ -129,6 +129,10 @@ export default function DocumentUploadPage() {
 
       if (stepTimer) clearTimeout(stepTimer);
       if (stepTimer2) clearTimeout(stepTimer2);
+
+      if (response.status === 413) {
+        throw new Error('ขนาดไฟล์ใหญ่เกินขีดจำกัดของเซิร์ฟเวอร์ (สูงสุด 4 MB) กรุณาลดขนาดไฟล์แล้วลองใหม่อีกครั้ง');
+      }
 
       const rawText = await response.text();
       let data: Record<string, unknown> | null = null;
@@ -249,7 +253,7 @@ export default function DocumentUploadPage() {
               ลากไฟล์มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์
             </h3>
             <p className="text-xs text-[var(--gw-text-muted)] mt-1.5">
-              รองรับไฟล์ <strong className="text-[var(--gw-text)]">PDF, DOCX, TXT</strong> (ขนาดไฟล์สูงสุด 10 MB)
+              รองรับไฟล์ <strong className="text-[var(--gw-text)]">PDF, DOCX, TXT</strong> (ขนาดไฟล์สูงสุด 4 MB)
             </p>
 
             <button

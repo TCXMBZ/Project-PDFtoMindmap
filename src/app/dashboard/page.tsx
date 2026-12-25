@@ -21,7 +21,6 @@ import StatCard from '@/components/dashboard/StatCard';
 import ActivityChart from '@/components/dashboard/ActivityChart';
 import RecentDocumentsTable from '@/components/dashboard/RecentDocumentsTable';
 import RecentMindMapsGrid from '@/components/dashboard/RecentMindMapsGrid';
-import { mockUser } from '@/data/mockUser';
 import { useAuth } from '@/hooks/useAuth';
 import {
   createBlankMindMap,
@@ -31,6 +30,28 @@ import {
   deleteUserDocument,
 } from '@/lib/firestore';
 import type { DocumentItem, MindMapItem } from '@/types';
+
+const STORAGE_LIMIT_MB = 500;
+
+function parseFileSizeToBytes(sizeLabel: string): number {
+  const match = sizeLabel.trim().match(/^([\d.]+)\s*(B|KB|MB|GB)$/i);
+  if (!match) return 0;
+  const value = parseFloat(match[1]);
+  if (Number.isNaN(value)) return 0;
+  const unit = match[2].toUpperCase();
+  if (unit === 'B') return value;
+  if (unit === 'KB') return value * 1024;
+  if (unit === 'MB') return value * 1024 * 1024;
+  if (unit === 'GB') return value * 1024 * 1024 * 1024;
+  return 0;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -42,7 +63,7 @@ export default function DashboardPage() {
 
   const displayName =
     user?.displayName?.trim() ||
-    (user?.email ? user.email.split('@')[0] : mockUser.name);
+    (user?.email ? user.email.split('@')[0] : 'ผู้ใช้งาน');
   const firstName = displayName.split(' ')[0];
 
   useEffect(() => {
@@ -94,6 +115,9 @@ export default function DashboardPage() {
   };
 
   const totalSummaries = documents.filter((d) => Boolean(d.overview)).length;
+  const totalUsedBytes = documents.reduce((sum, d) => sum + parseFileSizeToBytes(d.fileSize), 0);
+  const totalLimitBytes = STORAGE_LIMIT_MB * 1024 * 1024;
+  const usedPercent = Math.min(100, Math.round((totalUsedBytes / totalLimitBytes) * 1000) / 10);
 
   const handleCreateNewMindMap = async () => {
     if (!user || isCreatingMap) {
@@ -125,7 +149,7 @@ export default function DashboardPage() {
                 สวัสดีคุณ {firstName}
               </span>
               <span className="text-xs font-medium text-[var(--gw-text-subtle)]">
-                {mockUser.plan}
+                Student Plan Free
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--gw-text)] mt-2 tracking-tight">
@@ -211,13 +235,13 @@ export default function DashboardPage() {
                     พื้นที่จัดเก็บ
                   </span>
                   <span className="text-[var(--gw-text-muted)]">
-                    {mockUser.storageUsed} / {mockUser.storageLimit}
+                    {formatBytes(totalUsedBytes)} / {STORAGE_LIMIT_MB} MB
                   </span>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-[rgba(var(--gw-surface-rgb),0.6)] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-[var(--gw-accent)]"
-                    style={{ width: '8.5%' }}
+                    className="h-full rounded-full bg-[var(--gw-accent)] transition-[width] duration-300"
+                    style={{ width: `${usedPercent}%` }}
                   />
                 </div>
               </div>
@@ -260,7 +284,7 @@ export default function DashboardPage() {
 
           {/* Right Activity Chart Panel */}
           <div className="gw-reveal">
-            <ActivityChart />
+            <ActivityChart documents={documents} mindmaps={mindmaps} />
           </div>
         </div>
 

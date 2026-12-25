@@ -5,7 +5,7 @@ import { analyzeDocumentWithGemini } from '@/lib/gemini';
 
 export const maxDuration = 60;
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel Serverless body limit is ~4.5 MB)
 const MAX_STORED_TEXT_CHARS = 50_000;
 
 type SupportedFileType = 'pdf' | 'docx' | 'txt';
@@ -24,7 +24,15 @@ function getFileExtension(fileName: string): SupportedFileType | null {
 
 export async function POST(request: Request) {
   try {
-    const formData = await request.formData();
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json(
+        { error: 'รูปแบบคำขอไม่ถูกต้อง (ต้องส่งไฟล์แบบ multipart/form-data)' },
+        { status: 400 }
+      );
+    }
     const entry = formData.get('file');
 
     if (!entry || !(entry instanceof File)) {
@@ -51,8 +59,8 @@ export async function POST(request: Request) {
 
     if (entry.size > MAX_FILE_SIZE_BYTES) {
       return NextResponse.json(
-        { error: 'ขนาดไฟล์เกิน 10 MB กรุณาเลือกไฟล์ที่มีขนาดไม่เกิน 10 MB' },
-        { status: 400 }
+        { error: 'ขนาดไฟล์เกิน 4 MB กรุณาเลือกไฟล์ที่มีขนาดไม่เกิน 4 MB' },
+        { status: 413 }
       );
     }
 

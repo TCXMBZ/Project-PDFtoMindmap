@@ -115,8 +115,11 @@ export default function DocumentAnalyzerClient({ id }: DocumentAnalyzerClientPro
   };
 
   const handleOpenMindMap = () => {
-    const targetId = doc?.mindmapId || 'mm-1';
-    router.push(`/mindmaps/${targetId}`);
+    if (doc?.mindmapId) {
+      router.push(`/mindmaps/${doc.mindmapId}`);
+      return;
+    }
+    router.push('/mindmaps');
   };
 
   if (isLoading) {
@@ -191,7 +194,7 @@ export default function DocumentAnalyzerClient({ id }: DocumentAnalyzerClientPro
 
           <div className="flex items-center gap-2.5 shrink-0">
             <Link
-              href="/chat"
+              href={`/chat?docId=${encodeURIComponent(doc.id)}`}
               className="gw-button px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <MessageSquare className="w-4 h-4 text-[var(--gw-accent)]" />
@@ -204,7 +207,7 @@ export default function DocumentAnalyzerClient({ id }: DocumentAnalyzerClientPro
               className="gw-button-primary px-5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
             >
               <GitFork className="w-4 h-4" />
-              {doc.mindmapId ? 'เปิด Mind Map' : 'Generate Mind Map'}
+              {doc.mindmapId ? 'เปิด Mind Map' : 'ไปยังคลัง Mind Maps'}
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

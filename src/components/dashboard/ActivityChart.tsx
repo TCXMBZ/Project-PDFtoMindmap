@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AreaChart,
   Area,
@@ -11,34 +11,30 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { Activity } from 'lucide-react';
+import type { DocumentItem, MindMapItem } from '@/types';
 
 type PeriodKey = '7d' | '30d' | '90d';
 
-const PERIOD_DATA: Record<
-  PeriodKey,
-  { day: string; docs: number; maps: number; quizzes: number }[]
-> = {
-  '7d': [
-    { day: 'จันทร์', docs: 2, maps: 1, quizzes: 3 },
-    { day: 'อังคาร', docs: 4, maps: 3, quizzes: 5 },
-    { day: 'พุธ', docs: 3, maps: 2, quizzes: 4 },
-    { day: 'พฤหัส', docs: 6, maps: 4, quizzes: 7 },
-    { day: 'ศุกร์', docs: 5, maps: 3, quizzes: 6 },
-    { day: 'เสาร์', docs: 8, maps: 5, quizzes: 9 },
-    { day: 'อาทิตย์', docs: 7, maps: 4, quizzes: 8 },
-  ],
-  '30d': [
-    { day: 'สัปดาห์ 1', docs: 10, maps: 6, quizzes: 14 },
-    { day: 'สัปดาห์ 2', docs: 14, maps: 9, quizzes: 19 },
-    { day: 'สัปดาห์ 3', docs: 12, maps: 8, quizzes: 17 },
-    { day: 'สัปดาห์ 4', docs: 18, maps: 12, quizzes: 24 },
-  ],
-  '90d': [
-    { day: 'ส.ค.', docs: 24, maps: 15, quizzes: 34 },
-    { day: 'ก.ย.', docs: 31, maps: 22, quizzes: 45 },
-    { day: 'ต.ค.', docs: 42, maps: 28, quizzes: 58 },
-  ],
-};
+interface ActivityChartProps {
+  documents?: DocumentItem[];
+  mindmaps?: MindMapItem[];
+}
+
+const THAI_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const THAI_MONTHS = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
 
 const PERIOD_LABELS: { key: PeriodKey; label: string }[] = [
   { key: '7d', label: '7 วัน' },
@@ -46,9 +42,110 @@ const PERIOD_LABELS: { key: PeriodKey; label: string }[] = [
   { key: '90d', label: '90 วัน' },
 ];
 
-export default function ActivityChart() {
+function startOfLocalDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function buildBuckets(
+  period: PeriodKey,
+  documents: DocumentItem[],
+  mindmaps: MindMapItem[]
+): { day: string; docs: number; maps: number }[] {
+  const now = new Date();
+  const todayStart = startOfLocalDay(now);
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  const docTimestamps = documents
+    .map((d) => d.createdAtMs)
+    .filter((ts): ts is number => typeof ts === 'number' && ts > 0);
+  const mapTimestamps = mindmaps
+    .map((m) => m.createdAtMs)
+    .filter((ts): ts is number => typeof ts === 'number' && ts > 0);
+
+  if (period === '7d') {
+    const buckets: { day: string; start: number; end: number; docs: number; maps: number }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(todayStart - i * DAY_MS);
+      buckets.push({
+        day: THAI_DAYS[d.getDay()],
+        start: d.getTime(),
+        end: d.getTime() + DAY_MS,
+        docs: 0,
+        maps: 0,
+      });
+    }
+    for (const ts of docTimestamps) {
+      const b = buckets.find((item) => ts >= item.start && ts < item.end);
+      if (b) b.docs += 1;
+    }
+    for (const ts of mapTimestamps) {
+      const b = buckets.find((item) => ts >= item.start && ts < item.end);
+      if (b) b.maps += 1;
+    }
+    return buckets.map(({ day, docs, maps }) => ({ day, docs, maps }));
+  }
+
+  if (period === '30d') {
+    const buckets: { day: string; start: number; end: number; docs: number; maps: number }[] = [];
+    for (let i = 3; i >= 0; i--) {
+      const start = todayStart - (i * 7 + 6) * DAY_MS;
+      const end = start + 7 * DAY_MS;
+      buckets.push({
+        day: `สัปดาห์ ${4 - i}`,
+        start,
+        end,
+        docs: 0,
+        maps: 0,
+      });
+    }
+    for (const ts of docTimestamps) {
+      const b = buckets.find((item) => ts >= item.start && ts < item.end);
+      if (b) b.docs += 1;
+    }
+    for (const ts of mapTimestamps) {
+      const b = buckets.find((item) => ts >= item.start && ts < item.end);
+      if (b) b.maps += 1;
+    }
+    return buckets.map(({ day, docs, maps }) => ({ day, docs, maps }));
+  }
+
+  const buckets: { day: string; year: number; month: number; docs: number; maps: number }[] = [];
+  for (let i = 2; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    buckets.push({
+      day: THAI_MONTHS[d.getMonth()],
+      year: d.getFullYear(),
+      month: d.getMonth(),
+      docs: 0,
+      maps: 0,
+    });
+  }
+  for (const ts of docTimestamps) {
+    const dt = new Date(ts);
+    const b = buckets.find(
+      (item) => item.year === dt.getFullYear() && item.month === dt.getMonth()
+    );
+    if (b) b.docs += 1;
+  }
+  for (const ts of mapTimestamps) {
+    const dt = new Date(ts);
+    const b = buckets.find(
+      (item) => item.year === dt.getFullYear() && item.month === dt.getMonth()
+    );
+    if (b) b.maps += 1;
+  }
+  return buckets.map(({ day, docs, maps }) => ({ day, docs, maps }));
+}
+
+export default function ActivityChart({
+  documents = [],
+  mindmaps = [],
+}: ActivityChartProps) {
   const [period, setPeriod] = useState<PeriodKey>('7d');
-  const data = PERIOD_DATA[period];
+  const data = useMemo(
+    () => buildBuckets(period, documents, mindmaps),
+    [period, documents, mindmaps]
+  );
 
   return (
     <div className="gw-panel rounded-2xl p-5 sm:p-6 h-full flex flex-col justify-between">
@@ -59,10 +156,10 @@ export default function ActivityChart() {
           </div>
           <div>
             <h3 className="font-bold text-[var(--gw-text)] text-base">
-              สถิติการเรียนรู้และการสรุปผล
+              สถิติการสร้างเอกสารและแผนผัง
             </h3>
             <p className="text-xs text-[var(--gw-text-muted)]">
-              กิจกรรมการสร้าง Mind Map และทำแบบทดสอบ
+              ข้อมูลการใช้งานจริงจากบัญชีของคุณบน Firestore
             </p>
           </div>
         </div>
@@ -75,7 +172,7 @@ export default function ActivityChart() {
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[var(--gw-positive)]" />
-              <span className="text-[var(--gw-text-muted)]">แบบทดสอบ</span>
+              <span className="text-[var(--gw-text-muted)]">เอกสาร</span>
             </div>
           </div>
 
@@ -115,7 +212,7 @@ export default function ActivityChart() {
                 <stop offset="5%" stopColor="var(--gw-accent)" stopOpacity={0.34} />
                 <stop offset="95%" stopColor="var(--gw-accent)" stopOpacity={0} />
               </linearGradient>
-              <linearGradient id="gwColorQuizzes" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id="gwColorDocs" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="var(--gw-positive)" stopOpacity={0.26} />
                 <stop offset="95%" stopColor="var(--gw-positive)" stopOpacity={0} />
               </linearGradient>
@@ -133,6 +230,7 @@ export default function ActivityChart() {
             <YAxis
               stroke="var(--gw-text-subtle)"
               fontSize={11}
+              allowDecimals={false}
               tickLine={false}
               axisLine={false}
             />
@@ -158,13 +256,13 @@ export default function ActivityChart() {
             />
             <Area
               type="monotone"
-              dataKey="quizzes"
-              name="แบบทดสอบ"
+              dataKey="docs"
+              name="เอกสาร"
               stroke="var(--gw-positive)"
               strokeWidth={2}
               strokeDasharray="4 4"
               fillOpacity={1}
-              fill="url(#gwColorQuizzes)"
+              fill="url(#gwColorDocs)"
             />
           </AreaChart>
         </ResponsiveContainer>

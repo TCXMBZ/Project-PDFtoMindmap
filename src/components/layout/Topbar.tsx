@@ -90,11 +90,7 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
   const mobileSearchRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!user?.uid) {
-      setUserDocs([]);
-      setUserMindMaps([]);
-      return;
-    }
+    if (!user?.uid) return;
     let active = true;
     Promise.all([getUserDocuments(user.uid), getUserMindMaps(user.uid)])
       .then(([docs, maps]) => {
@@ -162,12 +158,14 @@ export default function Topbar({ onToggleMobileMenu, onOpenHelp }: TopbarProps) 
   }, [setNotificationsOpen, setSettingsOpen]);
 
   // Filtered search results (real user Firestore data)
+  const activeUserDocs = user?.uid ? userDocs : [];
+  const activeUserMindMaps = user?.uid ? userMindMaps : [];
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredDocs = normalizedQuery
-    ? userDocs.filter((d) => d.name.toLowerCase().includes(normalizedQuery))
+    ? activeUserDocs.filter((d) => d.name.toLowerCase().includes(normalizedQuery))
     : [];
   const filteredMindMaps = normalizedQuery
-    ? userMindMaps.filter(
+    ? activeUserMindMaps.filter(
         (m) =>
           m.title.toLowerCase().includes(normalizedQuery) ||
           m.documentName.toLowerCase().includes(normalizedQuery)

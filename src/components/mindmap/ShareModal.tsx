@@ -39,8 +39,13 @@ interface ShareModalProps {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function ShareModal({
-  isOpen,
+export default function ShareModal(props: ShareModalProps) {
+  if (!props.isOpen) return null;
+  const sessionKey = `${props.mindMapId}|${props.isPublic ? '1' : '0'}|${props.shareAccess || 'view'}|${(props.sharedWithEmails || []).join(',')}`;
+  return <ShareModalContent key={sessionKey} {...props} />;
+}
+
+function ShareModalContent({
   onClose,
   mindMapId,
   mindMapTitle,
@@ -63,25 +68,12 @@ export default function ShareModal({
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    if (!isOpen) return;
-    setIsPublic(initialIsPublic);
-    setShareAccess(initialShareAccess);
-    setSharedEmails(initialSharedEmails);
-    setInviteEmail('');
-    setStatusMsg('');
-    setErrorMsg('');
-  }, [isOpen, initialIsPublic, initialShareAccess, initialSharedEmails]);
-
-  useEffect(() => {
-    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
+  }, [onClose]);
 
   const ownerName =
     user?.displayName?.trim() || (user?.email ? user.email.split('@')[0] : 'ผู้ใช้งาน');

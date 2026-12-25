@@ -116,7 +116,7 @@ export default function RecentMindMapsGrid({
                 </div>
               </div>
 
-              {/* Study Progress & Bottom Action */}
+              {/* Readiness & Bottom Action */}
               <div className="pt-2.5 border-t border-[var(--gw-border)] space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-[var(--gw-text-muted)] inline-flex items-center gap-1">

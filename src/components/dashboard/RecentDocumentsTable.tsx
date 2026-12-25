@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -25,12 +25,12 @@ export default function RecentDocumentsTable({
   onDelete,
 }: RecentDocumentsTableProps) {
   const router = useRouter();
-  const [docList, setDocList] = useState(documents);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
-  useEffect(() => {
-    setDocList(documents);
-  }, [documents]);
+  const docList = onDelete
+    ? documents
+    : documents.filter((d) => !hiddenIds.includes(d.id));
 
   const getFileIcon = (type: string) => {
     switch (type) {
@@ -92,8 +92,11 @@ export default function RecentDocumentsTable({
 
   const confirmDelete = () => {
     if (!pendingDelete) return;
-    setDocList((prev) => prev.filter((d) => d.id !== pendingDelete.id));
-    if (onDelete) onDelete(pendingDelete.id);
+    if (onDelete) {
+      onDelete(pendingDelete.id);
+    } else {
+      setHiddenIds((prev) => [...prev, pendingDelete.id]);
+    }
     setPendingDelete(null);
   };
 

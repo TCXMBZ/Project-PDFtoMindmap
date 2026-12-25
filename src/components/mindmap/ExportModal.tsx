@@ -41,15 +41,19 @@ export default function ExportModal({
   const [downloaded, setDownloaded] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const handleClose = React.useCallback(() => {
+    setErrorMsg('');
+    onClose();
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
-    setErrorMsg('');
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   if (!isOpen) return null;
 
@@ -76,7 +80,8 @@ export default function ExportModal({
         if (!(el instanceof HTMLElement)) return true;
         return (
           !el.classList.contains('react-flow__controls') &&
-          !el.classList.contains('react-flow__minimap')
+          !el.classList.contains('react-flow__minimap') &&
+          !el.classList.contains('react-flow__panel')
         );
       },
     });
@@ -185,7 +190,7 @@ export default function ExportModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div
@@ -208,7 +213,7 @@ export default function ExportModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="p-1.5 rounded-lg text-[var(--gw-text-muted)] hover:text-[var(--gw-text)] hover:bg-[var(--gw-accent-soft)] cursor-pointer"
             aria-label="ปิดหน้าต่าง"
           >
@@ -280,7 +285,7 @@ export default function ExportModal({
         >
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="gw-button px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
           >
             ปิดหน้าต่าง
