@@ -35,31 +35,31 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
 
   if (isRoot) {
     nodeClass =
-      'bg-[var(--gw-accent)] text-white border-2 border-[var(--gw-accent-hover)] shadow-xl ring-2 ring-[var(--gw-accent)]/30';
+      'bg-[#0f766e] text-white border-2 border-[#0d9488] shadow-xl ring-2 ring-[#0f766e]/25';
     badgeIcon = <Database className="w-4 h-4 text-white" />;
   } else if (isBranch) {
     nodeClass = hasCustomColor
       ? 'text-white border border-white/25 shadow-lg'
-      : 'gw-panel [backdrop-filter:none] [-webkit-backdrop-filter:none] text-[var(--gw-text)] border border-[var(--gw-accent)]/40 border-l-4 border-l-[var(--gw-accent)] shadow-md';
+      : 'bg-white text-slate-900 border border-slate-200 border-l-4 border-l-[#0f766e] shadow-md';
     badgeIcon = (
       <FolderTree
-        className={`w-3.5 h-3.5 ${hasCustomColor ? 'text-white/90' : 'text-[var(--gw-accent)]'}`}
+        className={`w-3.5 h-3.5 ${hasCustomColor ? 'text-white/90' : 'text-[#0f766e]'}`}
       />
     );
   } else {
     nodeClass =
-      'gw-panel [backdrop-filter:none] [-webkit-backdrop-filter:none] text-[var(--gw-text)] border-l-2 border-l-[var(--gw-accent)]/50 shadow-sm hover:border-[var(--gw-accent)]';
-    badgeIcon = <FileText className="w-3.5 h-3.5 text-[var(--gw-accent)]" />;
+      'bg-white text-slate-900 border border-slate-200 border-l-4 border-l-[#0f766e]/70 shadow-sm hover:border-[#0f766e]';
+    badgeIcon = <FileText className="w-3.5 h-3.5 text-[#0f766e]" />;
   }
 
   return (
     <div
       className={`group/node relative z-10 px-4 py-3 rounded-2xl min-w-[160px] max-w-[260px] transition-[box-shadow,border-color,background-color,transform] duration-200 cursor-grab active:cursor-grabbing ${nodeClass} ${
-        selected ? 'ring-4 ring-[var(--gw-accent)]/55 shadow-2xl scale-[1.03]' : ''
+        selected ? 'ring-4 ring-[#0f766e]/40 shadow-2xl scale-[1.03]' : ''
       }`}
       style={{
         backgroundColor: !isSubtopic && hasCustomColor ? data.color : undefined,
-        borderColor: isSubtopic && hasCustomColor ? data.color : undefined,
+        borderLeftColor: isSubtopic && hasCustomColor ? data.color : undefined,
       }}
     >
       {/* 4-direction handles (compatible with ConnectionMode.Loose) */}
@@ -69,7 +69,7 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
           id={handleId}
           type="source"
           position={position}
-          className={`!w-3 !h-3 !bg-[var(--gw-accent)] !border-2 !border-[var(--gw-bg)] rounded-full touch-none transition-[opacity,transform,box-shadow] duration-150 hover:!opacity-100 hover:scale-125 hover:ring-4 hover:ring-[var(--gw-accent)]/35 ${
+          className={`!w-3 !h-3 !bg-[#0f766e] !border-2 !border-white rounded-full touch-none transition-[opacity,transform,box-shadow] duration-150 hover:!opacity-100 hover:scale-125 hover:ring-4 hover:ring-[#0f766e]/30 ${
             selected ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-90'
           }`}
         />
@@ -80,7 +80,7 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
         <div className="flex-1 min-w-0">
           <p
             className={`font-bold leading-snug break-words ${
-              isRoot || (isBranch && hasCustomColor) ? 'text-white' : 'text-[var(--gw-text)]'
+              isRoot || (isBranch && hasCustomColor) ? 'text-white' : 'text-slate-900'
             } ${isRoot ? 'text-base' : isBranch ? 'text-sm' : 'text-xs'}`}
             style={{ fontSize: data.fontSize }}
           >
@@ -90,8 +90,8 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
             <p
               className={`text-[11px] mt-1 line-clamp-2 leading-relaxed ${
                 isRoot || (isBranch && hasCustomColor)
-                  ? 'text-white/85'
-                  : 'text-[var(--gw-text-muted)]'
+                  ? 'text-white/90'
+                  : 'text-slate-600'
               }`}
             >
               {data.description}
@@ -109,7 +109,7 @@ function CustomNodeComponent({ id, data, selected }: NodeProps<CustomNodeType>) 
             e.stopPropagation();
             data.onAddChild?.(id);
           }}
-          className="nodrag nopan absolute -bottom-5 right-3 z-20 min-w-[32px] min-h-[32px] rounded-full bg-[var(--gw-accent)] hover:bg-[var(--gw-accent-hover)] text-white shadow-lg border-2 border-[var(--gw-bg)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+          className="nodrag nopan absolute -bottom-5 right-3 z-20 min-w-[32px] min-h-[32px] rounded-full bg-[#0f766e] hover:bg-[#0d9488] text-white shadow-lg border-2 border-white flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
         </button>

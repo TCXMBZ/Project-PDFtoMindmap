@@ -75,7 +75,7 @@ export default function ExportModal({
     return toPng(container, {
       cacheBust: true,
       pixelRatio: 2,
-      backgroundColor: '#f8fafc',
+      backgroundColor: '#ffffff',
       filter: (el) => {
         if (!(el instanceof HTMLElement)) return true;
         return (

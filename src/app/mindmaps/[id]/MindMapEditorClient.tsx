@@ -363,7 +363,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             type: 'default',
             zIndex: 0,
             data: hasExplicitHandles ? { manualHandles: true } : undefined,
-            style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
+            style: { stroke: '#64748b', strokeWidth: 1.75 },
           },
           eds
         )
@@ -570,7 +570,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         targetHandle,
         type: 'default',
         zIndex: 0,
-        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
+        style: { stroke: '#64748b', strokeWidth: 1.75 },
       };
 
       setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), newNode]);
@@ -626,7 +626,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         targetHandle,
         type: 'default',
         zIndex: 0,
-        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
+        style: { stroke: '#64748b', strokeWidth: 1.75 },
       };
 
       setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), newNode]);
@@ -845,7 +845,7 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
         targetHandle: h2.targetHandle,
         type: 'default',
         zIndex: 0,
-        style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
+        style: { stroke: '#64748b', strokeWidth: 1.75 },
       };
 
       setNodes((nds) => [...nds, newBranch, newSub]);
@@ -1116,10 +1116,10 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           </div>
         )}
 
-        {/* Center: React Flow Canvas */}
+        {/* Center: React Flow Canvas (locked light theme for WYSIWYG export) */}
         <div
           ref={canvasContainerRef}
-          className="flex-1 h-full relative gw-glass rounded-2xl overflow-hidden"
+          className="flex-1 h-full relative bg-[#f8fafc] border border-slate-200/80 shadow-inner rounded-2xl overflow-hidden"
         >
           <ReactFlow
             nodes={nodesWithActions}
@@ -1154,28 +1154,28 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
             defaultEdgeOptions={{
               type: 'default',
               zIndex: 0,
-              style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
+              style: { stroke: '#64748b', strokeWidth: 1.75 },
             }}
           >
             <Background
-              color="var(--gw-border-strong)"
+              color="#cbd5e1"
               gap={20}
               size={1.2}
               variant={BackgroundVariant.Dots}
             />
             <Controls
               showInteractive={false}
-              className="!bg-transparent !border-none !shadow-none [&_button]:!min-w-[36px] [&_button]:!min-h-[36px] [&_button]:!bg-[rgba(var(--gw-surface-rgb),0.75)] [&_button]:!border [&_button]:!border-[var(--gw-border)] [&_button]:!text-[var(--gw-text)] [&_button:hover]:!bg-[var(--gw-accent-soft)] [&_button]:!backdrop-blur-md [&_button]:!rounded-lg [&_button]:!mb-1"
+              className="!bg-transparent !border-none !shadow-none [&_button]:!min-w-[36px] [&_button]:!min-h-[36px] [&_button]:!bg-white/95 [&_button]:!border [&_button]:!border-slate-200 [&_button]:!text-slate-700 [&_button:hover]:!bg-emerald-50 [&_button:hover]:!text-emerald-700 [&_button]:!shadow-xs [&_button]:!rounded-lg [&_button]:!mb-1"
             />
             <MiniMap
-              className="hidden md:block !w-[168px] !h-[108px] !bg-[rgba(var(--gw-surface-rgb),0.78)] !border !border-[var(--gw-border)] !rounded-xl !backdrop-blur-md !shadow-sm"
+              className="hidden md:block !w-[168px] !h-[108px] !bg-white/95 !border !border-slate-200 !rounded-xl !shadow-sm"
               nodeColor={(n) => {
-                if (n.data?.level === 'root') return 'var(--gw-accent)';
+                if (n.data?.level === 'root') return '#0f766e';
                 const c = n.data?.color ? String(n.data.color) : '';
                 if (c && c.toUpperCase() !== '#FFFFFF') return c;
-                return 'var(--gw-text-subtle)';
+                return '#64748b';
               }}
-              maskColor="rgba(var(--gw-surface-rgb), 0.55)"
+              maskColor="rgba(226, 232, 240, 0.65)"
               pannable
               zoomable
             />
@@ -1187,14 +1187,14 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
               <button
                 type="button"
                 onClick={() => setMobilePanel((p) => (p === 'left' ? 'none' : 'left'))}
-                className="gw-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-[var(--gw-text)] cursor-pointer"
+                className="bg-white/95 border border-slate-200 shadow-sm min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 โหนด ({nodes.length})
               </button>
               <button
                 type="button"
                 onClick={() => setMobilePanel((p) => (p === 'right' ? 'none' : 'right'))}
-                className="gw-button-primary min-h-[44px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
+                className="bg-[#0f766e] hover:bg-[#0d9488] text-white shadow-sm min-h-[44px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
               >
                 {selectedEdge ? 'เส้นโยง' : 'คุณสมบัติ'}
               </button>
@@ -1202,8 +1202,8 @@ export default function MindMapEditorClient({ id }: MindMapEditorClientProps) {
           )}
 
           {/* Quick status badge on canvas */}
-          <div className="gw-glass hidden sm:flex absolute bottom-4 left-14 z-10 px-3 py-1.5 rounded-xl text-[11px] text-[var(--gw-text-muted)] items-center gap-2 pointer-events-none">
-            <span className="w-2 h-2 rounded-full bg-[var(--gw-positive)]" />
+          <div className="hidden sm:flex absolute bottom-4 left-14 z-10 px-3 py-1.5 rounded-xl bg-white/95 border border-slate-200 shadow-xs text-[11px] font-medium text-slate-600 items-center gap-2 pointer-events-none">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
             <span>
               {isMockId
                 ? 'Demo Canvas'

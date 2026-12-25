@@ -339,7 +339,7 @@ function buildMindMapGraph(
             targetHandle,
             type: 'default',
             zIndex: 0,
-            style: { stroke: 'var(--gw-text-subtle)', strokeWidth: 1.5 },
+            style: { stroke: '#64748b', strokeWidth: 1.75 },
           });
         });
       }

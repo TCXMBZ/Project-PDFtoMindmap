@@ -110,13 +110,32 @@ export function routeEdgesToNearestHandles(
 }
 
 /**
- * Ensure edges stay below nodes and carry valid visual defaults.
+ * Ensure edges stay below nodes and carry crisp, theme-independent visual defaults
+ * so existing Mind Maps saved with Dark Mode CSS variables still render clearly
+ * on the locked light canvas and in PNG/PDF exports.
  */
+const DEFAULT_EDGE_STROKE = '#64748b';
+
 export function normalizeEdges(nodes: Node[], edges: Edge[]): Edge[] {
-  const base = edges.map((edge) => ({
-    ...edge,
-    type: edge.type || 'default',
-    zIndex: 0,
-  }));
+  const base = edges.map((edge) => {
+    const rawStroke = edge.style?.stroke;
+    const stroke =
+      typeof rawStroke === 'string' &&
+      rawStroke.trim() &&
+      !rawStroke.includes('--gw-text-subtle')
+        ? rawStroke
+        : DEFAULT_EDGE_STROKE;
+
+    return {
+      ...edge,
+      type: edge.type || 'default',
+      zIndex: 0,
+      style: {
+        ...(edge.style || {}),
+        stroke,
+        strokeWidth: edge.style?.strokeWidth ?? 1.75,
+      },
+    };
+  });
   return routeEdgesToNearestHandles(nodes, base);
 }
